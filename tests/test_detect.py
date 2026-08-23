@@ -28,6 +28,7 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         from core.crop import TargetSize, calculate_crop_box
         from core.detect import (
             _candidate_from_landmarks,
+            _decompose_head_pose,
             _resolve_model_path,
             _select_largest_face,
             detect_face,
@@ -40,6 +41,7 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         cls.calculate_crop_box = staticmethod(calculate_crop_box)
         cls.detect_face = staticmethod(detect_face)
         cls.candidate_from_landmarks = staticmethod(_candidate_from_landmarks)
+        cls.decompose_head_pose = staticmethod(_decompose_head_pose)
         cls.select_largest_face = staticmethod(_select_largest_face)
         cls.resolve_model_path = staticmethod(_resolve_model_path)
 
@@ -88,6 +90,104 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         for index, x in zip(range(473, 478), (0.58, 0.59, 0.60, 0.61, 0.62)):
             set_point(index, x, 0.45)
         return points
+
+    def pose_matrix(self, *, pitch: float, yaw: float, roll: float):
+        pitch_radians = math.radians(pitch)
+        yaw_radians = math.radians(yaw)
+        roll_radians = math.radians(roll)
+        rx = self.np.array(
+            [
+                [1.0, 0.0, 0.0],
+                [0.0, math.cos(pitch_radians), -math.sin(pitch_radians)],
+                [0.0, math.sin(pitch_radians), math.cos(pitch_radians)],
+            ]
+        )
+        ry = self.np.array(
+            [
+                [math.cos(yaw_radians), 0.0, math.sin(yaw_radians)],
+                [0.0, 1.0, 0.0],
+                [-math.sin(yaw_radians), 0.0, math.cos(yaw_radians)],
+            ]
+        )
+        rz = self.np.array(
+            [
+                [math.cos(roll_radians), -math.sin(roll_radians), 0.0],
+                [math.sin(roll_radians), math.cos(roll_radians), 0.0],
+                [0.0, 0.0, 1.0],
+            ]
+        )
+        matrix = self.np.eye(4)
+        matrix[:3, :3] = rz @ ry @ rx
+        return matrix
+
+    def test_decomposes_known_pose_with_mediapipe_roll_sign(self) -> None:
+        pose = self.decompose_head_pose(
+            self.pose_matrix(pitch=7.0, yaw=11.0, roll=13.0)
+        )
+
+        self.assertAlmostEqual(pose.yaw, 11.0)
+        self.assertAlmostEqual(pose.pitch, 7.0)
+        self.assertAlmostEqual(pose.roll, -13.0)
+        self.assertEqual(pose.confidence, 1.0)
+
+    def test_identity_matrix_produces_zero_confident_pose(self) -> None:
+        pose = self.decompose_head_pose(self.np.eye(4))
+
+        self.assertEqual(pose.yaw, 0.0)
+        self.assertEqual(pose.pitch, 0.0)
+        self.assertEqual(pose.roll, 0.0)
+        self.assertEqual(pose.confidence, 1.0)
+
+    def test_missing_matrix_falls_back_to_outer_eye_roll(self) -> None:
+        landmarks = self.landmarks()
+        landmarks[263] = SimpleNamespace(x=0.7, y=0.42)
+
+        candidate = self.candidate_from_landmarks(
+            landmarks,
+            1000,
+            1000,
+            transformation_matrix=None,
+        )
+
+        self.assertIsNotNone(candidate)
+        expected_roll = math.degrees(math.atan2(20.0, 400.0))
+        self.assertEqual(candidate.geometry.head_pose.yaw, 0.0)
+        self.assertEqual(candidate.geometry.head_pose.pitch, 0.0)
+        self.assertAlmostEqual(candidate.geometry.head_pose.roll, expected_roll)
+        self.assertEqual(candidate.geometry.head_pose.confidence, 0.0)
+
+    def test_largest_face_uses_its_matching_transformation_matrix(self) -> None:
+        result = self.select_largest_face(
+            [self.landmarks(scale=0.5), self.landmarks(scale=1.0)],
+            1000,
+            1000,
+            transformation_matrixes=[
+                self.pose_matrix(pitch=1.0, yaw=2.0, roll=3.0),
+                self.pose_matrix(pitch=7.0, yaw=11.0, roll=13.0),
+            ],
+        )
+
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result.geometry.head_pose.yaw, 11.0)
+        self.assertAlmostEqual(result.geometry.head_pose.pitch, 7.0)
+        self.assertAlmostEqual(result.geometry.head_pose.roll, -13.0)
+        self.assertEqual(result.geometry.head_pose.confidence, 1.0)
+
+    def test_landmarker_requests_facial_transformation_matrixes(self) -> None:
+        fake = self.FakeLandmarker()
+
+        with (
+            patch.object(self.detect_module, "_landmarker", None, create=True),
+            patch.object(
+                self.detect_module.FaceLandmarker,
+                "create_from_options",
+                return_value=fake,
+            ) as create,
+        ):
+            self.detect_module._get_landmarker()
+
+        options = create.call_args.args[0]
+        self.assertIs(options.output_facial_transformation_matrixes, True)
 
     def test_landmarks_produce_absolute_iris_geometry_and_euclidean_face_height(self) -> None:
         candidate = self.candidate_from_landmarks(

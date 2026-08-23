@@ -9,6 +9,7 @@ from core.crop import (
     H,
     LOWER_EDGE_LIFT_RATIO,
     FaceGeometry,
+    HeadPose,
     Point,
     TargetSize,
     calculate_crop_box,
@@ -34,6 +35,7 @@ class CropGeometryTests(unittest.TestCase):
             eyes_center=eyes_center,
             roll_degrees=0.0,
             face_height=bbox_width,
+            head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
         )
 
     def test_all_specs_follow_face_height_geometry(self) -> None:

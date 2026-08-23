@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 from core.crop import (
     CropBox,
     FaceGeometry,
+    HeadPose,
     Point,
     TargetSize,
     calculate_crop_box,
@@ -84,6 +85,7 @@ class MainWindowTests(unittest.TestCase):
             eyes_center=Point(500.0, 500.0),
             roll_degrees=0.0,
             face_height=400.0,
+            head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
         )
         self.detection = FaceDetectionResult(self.face, 1)
         self.window = MainWindow()

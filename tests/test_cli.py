@@ -8,6 +8,7 @@ from PIL import Image
 import idphoto_cli
 from core.crop import (
     FaceGeometry,
+    HeadPose,
     Point,
     TargetSize,
     calculate_crop_box,
@@ -26,6 +27,7 @@ class CommandLinePipelineTests(unittest.TestCase):
             eyes_center=Point(500.0, 500.0),
             roll_degrees=0.0,
             face_height=400.0,
+            head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
         )
         detection = FaceDetectionResult(face, 1)
         with TemporaryDirectory() as temp_dir:

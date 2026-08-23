@@ -12,7 +12,7 @@ from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python.vision import FaceLandmarker, FaceLandmarkerOptions
 import numpy as np
 
-from core.crop import FaceGeometry, Point
+from core.crop import FaceGeometry, HeadPose, Point
 
 
 _landmarker: Optional[FaceLandmarker] = None
@@ -55,7 +55,7 @@ def _get_landmarker() -> FaceLandmarker:
                 base_options=BaseOptions(model_asset_path=str(model_path)),
                 num_faces=5,
                 output_face_blendshapes=False,
-                output_facial_transformation_matrixes=False,
+                output_facial_transformation_matrixes=True,
             )
             _landmarker = FaceLandmarker.create_from_options(options)
         return _landmarker
@@ -88,10 +88,36 @@ def _normalize_roll(degrees: float) -> float:
     return (degrees + 90.0) % 180.0 - 90.0
 
 
+def _decompose_head_pose(matrix) -> HeadPose:
+    """Decompose MediaPipe's facial transform using the documented convention."""
+    rotation = np.asarray(matrix, dtype=float)[:3, :3]
+    if rotation.shape != (3, 3) or not np.isfinite(rotation).all():
+        raise ValueError("facial transformation matrix must contain a finite 3x3 rotation")
+
+    sy = math.hypot(rotation[0, 0], rotation[1, 0])
+    if sy > 1e-6:
+        pitch = math.degrees(math.atan2(rotation[2, 1], rotation[2, 2]))
+        yaw = math.degrees(math.atan2(-rotation[2, 0], sy))
+        roll = math.degrees(math.atan2(rotation[1, 0], rotation[0, 0]))
+    else:
+        pitch = math.degrees(math.atan2(-rotation[1, 2], rotation[1, 1]))
+        yaw = math.degrees(math.atan2(-rotation[2, 0], sy))
+        roll = 0.0
+
+    return HeadPose(
+        yaw=yaw,
+        pitch=pitch,
+        roll=_normalize_roll(-roll),
+        confidence=1.0,
+    )
+
+
 def _candidate_from_landmarks(
     landmarks: Sequence,
     image_width: int,
     image_height: int,
+    *,
+    transformation_matrix=None,
 ) -> Optional[_FaceCandidate]:
     """Convert one 478-point face mesh into absolute crop geometry."""
     if len(landmarks) < 478:
@@ -156,6 +182,23 @@ def _candidate_from_landmarks(
             )
         )
     )
+    if transformation_matrix is None:
+        head_pose = HeadPose(
+            yaw=0.0,
+            pitch=0.0,
+            roll=roll_degrees,
+            confidence=0.0,
+        )
+    else:
+        try:
+            head_pose = _decompose_head_pose(transformation_matrix)
+        except (TypeError, ValueError, IndexError):
+            head_pose = HeadPose(
+                yaw=0.0,
+                pitch=0.0,
+                roll=roll_degrees,
+                confidence=0.0,
+            )
     values = (
         bbox_width,
         chin.x,
@@ -178,6 +221,7 @@ def _candidate_from_landmarks(
             eyes_center=eyes_center,
             roll_degrees=roll_degrees,
             face_height=face_height,
+            head_pose=head_pose,
         ),
         envelope_area=bbox_width * bbox_height,
     )
@@ -187,15 +231,23 @@ def _select_largest_face(
     face_landmarks: Sequence[Sequence],
     image_width: int,
     image_height: int,
+    *,
+    transformation_matrixes=None,
 ) -> Optional[FaceDetectionResult]:
     candidates = [
         candidate
-        for landmarks in face_landmarks
+        for index, landmarks in enumerate(face_landmarks)
         if (
             candidate := _candidate_from_landmarks(
                 landmarks,
                 image_width,
                 image_height,
+                transformation_matrix=(
+                    transformation_matrixes[index]
+                    if transformation_matrixes is not None
+                    and index < len(transformation_matrixes)
+                    else None
+                ),
             )
         )
         is not None
@@ -231,4 +283,9 @@ def detect_face(rgb_image: np.ndarray) -> Optional[FaceDetectionResult]:
         result.face_landmarks,
         image_width,
         image_height,
+        transformation_matrixes=getattr(
+            result,
+            "facial_transformation_matrixes",
+            None,
+        ),
     )

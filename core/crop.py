@@ -26,6 +26,14 @@ class Point:
 
 
 @dataclass(frozen=True)
+class HeadPose:
+    yaw: float
+    pitch: float
+    roll: float
+    confidence: float
+
+
+@dataclass(frozen=True)
 class FaceGeometry:
     bbox_width: float
     chin: Point
@@ -33,6 +41,7 @@ class FaceGeometry:
     eyes_center: Point
     roll_degrees: float
     face_height: float
+    head_pose: HeadPose
 
 
 @dataclass(frozen=True)
