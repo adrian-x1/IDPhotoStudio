@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -6,6 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import idphoto_cli
+from core.align import AlignmentResult
 from core.crop import (
     FaceGeometry,
     HeadPose,
@@ -39,6 +41,10 @@ class CommandLinePipelineTests(unittest.TestCase):
             with (
                 patch("idphoto_cli.detect_face", return_value=detection) as detect_face,
                 patch(
+                    "idphoto_cli.align_upright",
+                    wraps=idphoto_cli.align_upright,
+                ) as align_upright,
+                patch(
                     "idphoto_cli.replace_background",
                     side_effect=lambda image, background: image.convert("RGB"),
                 ) as replace_background,
@@ -60,6 +66,7 @@ class CommandLinePipelineTests(unittest.TestCase):
         detected_image = detect_face.call_args.args[0]
         self.assertEqual(detected_image.shape, (1200, 1000, 3))
         self.assertEqual(replace_background.call_args.args[1], "蓝")
+        self.assertTrue(align_upright.call_args.kwargs["enabled"])
         crop_result = calculate_crop_box(face, 1000, 1200, TargetSize(25, 35))
         left, top, right, bottom = integer_crop_bounds(
             crop_result.box,
@@ -70,6 +77,81 @@ class CommandLinePipelineTests(unittest.TestCase):
         self.assertEqual(
             replace_background.call_args.args[0].size,
             (right - left, bottom - top),
+        )
+
+    def test_main_defaults_to_auto_align_and_flag_disables_it(self) -> None:
+        with patch("idphoto_cli.build_sheet", return_value=Path("sheet.png")) as build:
+            self.assertEqual(
+                idphoto_cli.main(["portrait.jpg", "一寸", "蓝"]),
+                0,
+            )
+            self.assertTrue(build.call_args.kwargs["auto_align"])
+
+            self.assertEqual(
+                idphoto_cli.main(
+                    ["portrait.jpg", "一寸", "蓝", "--no-auto-align"]
+                ),
+                0,
+            )
+            self.assertFalse(build.call_args.kwargs["auto_align"])
+
+    def test_pose_warning_messages_match_all_alignment_rules(self) -> None:
+        image = Image.new("RGB", (100, 120))
+        geometry = FaceGeometry(
+            bbox_width=40.0,
+            chin=Point(50.0, 70.0),
+            forehead=Point(50.0, 30.0),
+            eyes_center=Point(50.0, 50.0),
+            roll_degrees=-6.25,
+            face_height=40.0,
+            head_pose=HeadPose(
+                idphoto_cli.POSE_WARNING_THRESHOLD_DEGREES + 1.2,
+                -(idphoto_cli.POSE_WARNING_THRESHOLD_DEGREES + 2.3),
+                -6.25,
+                1.0,
+            ),
+        )
+        alignment = AlignmentResult(
+            image,
+            geometry,
+            None,
+            applied=False,
+            insufficient_space=True,
+        )
+        self.assertEqual(
+            idphoto_cli._pose_warning_messages(alignment),
+            [
+                "头部倾斜 6.2 度且原图余量不足，建议重拍",
+                "面部侧转 6.2 度，建议正视镜头",
+                "头部俯仰 7.3 度，建议平视镜头",
+            ],
+        )
+
+        applied = AlignmentResult(
+            image,
+            geometry,
+            None,
+            applied=True,
+            insufficient_space=False,
+        )
+        self.assertNotIn(
+            "头部倾斜",
+            "".join(idphoto_cli._pose_warning_messages(applied)),
+        )
+
+        no_pose_matrix = AlignmentResult(
+            image,
+            replace(
+                geometry,
+                head_pose=HeadPose(20.0, 20.0, -6.25, 0.0),
+            ),
+            None,
+            applied=False,
+            insufficient_space=False,
+        )
+        self.assertEqual(
+            idphoto_cli._pose_warning_messages(no_pose_matrix),
+            [],
         )
 
 

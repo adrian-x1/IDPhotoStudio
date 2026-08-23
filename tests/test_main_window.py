@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
+from core.align import AlignmentResult
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -63,6 +64,7 @@ from ui.main_window import (
     JPEG_FILE_FILTER,
     PDF_FILE_FILTER,
     PNG_FILE_FILTER,
+    POSE_WARNING_THRESHOLD_DEGREES,
     SUPPORTED_IMAGE_SUFFIXES,
     MainWindow,
 )
@@ -1485,20 +1487,181 @@ class MainWindowTests(unittest.TestCase):
         )
         self.assertIsNotNone(self.window.sheet_image)
 
-    def test_roll_over_five_degrees_shows_non_blocking_notice(self) -> None:
-        detection = FaceDetectionResult(
-            replace(self.face, roll_degrees=-6.25),
-            1,
+    def test_applied_alignment_does_not_show_roll_notice(self) -> None:
+        geometry = replace(
+            self.face,
+            roll_degrees=-(POSE_WARNING_THRESHOLD_DEGREES + 1.25),
         )
+        detection = FaceDetectionResult(geometry, 1)
 
-        with patch("ui.main_window.detect_face", return_value=detection):
+        def align(image, *_args, **_kwargs):
+            return AlignmentResult(image, geometry, None, True, False)
+
+        with (
+            patch("ui.main_window.detect_face", return_value=detection),
+            patch("ui.main_window.align_upright", side_effect=align),
+        ):
+            self.assertTrue(self.window.load_image(self.image_path))
+
+        self.assertNotIn("头部倾斜", self.window.status_label.text())
+        self.assertIsNotNone(self.window.sheet_image)
+
+    def test_insufficient_alignment_space_shows_roll_notice(self) -> None:
+        geometry = replace(self.face, roll_degrees=-6.25)
+        detection = FaceDetectionResult(geometry, 1)
+
+        def align(image, *_args, **_kwargs):
+            return AlignmentResult(image, geometry, None, False, True)
+
+        with (
+            patch("ui.main_window.detect_face", return_value=detection),
+            patch("ui.main_window.align_upright", side_effect=align),
+        ):
             self.assertTrue(self.window.load_image(self.image_path))
 
         self.assertIn(
-            "头部倾斜 6.2 度，建议重拍",
+            "头部倾斜 6.2 度且原图余量不足，建议重拍",
             self.window.status_label.text(),
         )
-        self.assertIsNotNone(self.window.sheet_image)
+
+    def test_yaw_notice_requires_a_confident_pose_matrix(self) -> None:
+        yaw = POSE_WARNING_THRESHOLD_DEGREES + 1.2
+        confident = replace(
+            self.face,
+            head_pose=HeadPose(yaw, 0.0, 0.0, 1.0),
+        )
+
+        def align(image, detection, *_args, **_kwargs):
+            return AlignmentResult(
+                image,
+                detection.geometry,
+                None,
+                False,
+                False,
+            )
+
+        with patch("ui.main_window.align_upright", side_effect=align):
+            with patch(
+                "ui.main_window.detect_face",
+                return_value=FaceDetectionResult(confident, 1),
+            ):
+                self.assertTrue(self.window.load_image(self.image_path))
+            self.assertIn(
+                "面部侧转 6.2 度，建议正视镜头",
+                self.window.status_label.text(),
+            )
+
+            fallback = replace(
+                confident,
+                head_pose=HeadPose(yaw, 0.0, 0.0, 0.0),
+            )
+            with patch(
+                "ui.main_window.detect_face",
+                return_value=FaceDetectionResult(fallback, 1),
+            ):
+                self.assertTrue(self.window.load_image(self.image_path))
+            self.assertNotIn("面部侧转", self.window.status_label.text())
+
+    def test_pitch_notice_requires_a_confident_pose_matrix(self) -> None:
+        pitch = -(POSE_WARNING_THRESHOLD_DEGREES + 2.3)
+        confident = replace(
+            self.face,
+            head_pose=HeadPose(0.0, pitch, 0.0, 1.0),
+        )
+
+        def align(image, detection, *_args, **_kwargs):
+            return AlignmentResult(
+                image,
+                detection.geometry,
+                None,
+                False,
+                False,
+            )
+
+        with patch("ui.main_window.align_upright", side_effect=align):
+            with patch(
+                "ui.main_window.detect_face",
+                return_value=FaceDetectionResult(confident, 1),
+            ):
+                self.assertTrue(self.window.load_image(self.image_path))
+            self.assertIn(
+                "头部俯仰 7.3 度，建议平视镜头",
+                self.window.status_label.text(),
+            )
+
+            fallback = replace(
+                confident,
+                head_pose=HeadPose(0.0, pitch, 0.0, 0.0),
+            )
+            with patch(
+                "ui.main_window.detect_face",
+                return_value=FaceDetectionResult(fallback, 1),
+            ):
+                self.assertTrue(self.window.load_image(self.image_path))
+            self.assertNotIn("头部俯仰", self.window.status_label.text())
+
+    def test_auto_align_setting_disables_alignment_without_redetection(self) -> None:
+        def align(image, detection, *_args, enabled, **_kwargs):
+            return AlignmentResult(
+                image,
+                detection.geometry,
+                None,
+                enabled,
+                False,
+            )
+
+        with (
+            patch(
+                "ui.main_window.detect_face",
+                return_value=self.detection,
+            ) as detect,
+            patch("ui.main_window.align_upright", side_effect=align) as upright,
+        ):
+            self.assertTrue(self.window.load_image(self.image_path))
+            self.assertTrue(self.window._alignment_result.applied)
+            self.window.auto_align_check.setChecked(False)
+            self.app.processEvents()
+
+        self.assertFalse(self.window._alignment_result.applied)
+        self.assertFalse(upright.call_args.kwargs["enabled"])
+        self.assertEqual(detect.call_count, 1)
+
+    def test_alignment_preserves_original_and_four_rotations_do_not_accumulate(
+        self,
+    ) -> None:
+        directional_path = Path(self.temp_dir.name) / "alignment-source.png"
+        directional = Image.new("RGB", (1000, 1200), (10, 20, 30))
+        directional.paste((220, 40, 40), (0, 0, 500, 600))
+        directional.paste((40, 180, 80), (500, 0, 1000, 600))
+        directional.paste((40, 80, 220), (0, 600, 500, 1200))
+        directional.save(directional_path)
+        disk_original = Image.open(directional_path).convert("RGB")
+
+        def align(image, detection, *_args, **_kwargs):
+            aligned = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            return AlignmentResult(
+                aligned,
+                detection.geometry,
+                None,
+                True,
+                False,
+            )
+
+        with (
+            patch("ui.main_window.detect_face", return_value=self.detection),
+            patch("ui.main_window.align_upright", side_effect=align),
+        ):
+            self.assertTrue(self.window.load_image(directional_path))
+            once_aligned = self.window.source_image.tobytes()
+            for _ in range(4):
+                self.window.rotate_photo_right_button.click()
+                self.app.processEvents()
+
+        self.assertEqual(
+            self.window._original_source_image.tobytes(),
+            disk_original.tobytes(),
+        )
+        self.assertEqual(self.window.source_image.tobytes(), once_aligned)
 
     def test_small_face_shows_derived_resolution_notice_without_blocking(self) -> None:
         detection = FaceDetectionResult(

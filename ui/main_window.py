@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.align import AlignmentResult, align_upright
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -67,7 +68,7 @@ from core.crop import (
     is_insufficient_resolution,
     minimum_face_height_for_300dpi,
 )
-from core.detect import detect_face
+from core.detect import FaceDetectionResult, detect_face
 from core.export import export_jpeg, export_pdf, export_png, render_photo
 from core.layout import (
     CUSTOM_SIZE_MAX_MM,
@@ -96,6 +97,9 @@ CUSTOM_SIZE_PLACEHOLDER = "--"
 CUSTOM_SIZE_ENTRY_MAX_MM = 9999.0
 EMPTY_COUNT_TEXT = "共 — 张"
 DEFAULT_SPACING_MM = 1.0
+# ICAO 9303's conventional tolerance for ID-photo head pose.  Yaw and pitch
+# cannot be corrected by the 2D affine used for in-plane roll alignment.
+POSE_WARNING_THRESHOLD_DEGREES = 5.0
 SUPPORTED_IMAGE_SUFFIXES = (
     ".jpg",
     ".jpeg",
@@ -125,6 +129,27 @@ def _rotate_image_clockwise(
     if turns == 3:
         return image.transpose(Image.Transpose.ROTATE_90)
     return image
+
+
+def _pose_warning_messages(alignment: AlignmentResult) -> list[str]:
+    """Return the shared user-facing pose warnings for one alignment result."""
+    geometry = alignment.geometry
+    warnings: list[str] = []
+    if alignment.insufficient_space:
+        warnings.append(
+            f"头部倾斜 {abs(geometry.roll_degrees):.1f} 度且原图余量不足，建议重拍"
+        )
+    head_pose = geometry.head_pose
+    if head_pose.confidence > 0.0:
+        if abs(head_pose.yaw) > POSE_WARNING_THRESHOLD_DEGREES:
+            warnings.append(
+                f"面部侧转 {abs(head_pose.yaw):.1f} 度，建议正视镜头"
+            )
+        if abs(head_pose.pitch) > POSE_WARNING_THRESHOLD_DEGREES:
+            warnings.append(
+                f"头部俯仰 {abs(head_pose.pitch):.1f} 度，建议平视镜头"
+            )
+    return warnings
 
 
 def _resource_root() -> Path:
@@ -409,6 +434,8 @@ class MainWindow(QMainWindow):
         self._original_source_image: Image.Image | None = None
         self.source_image: Image.Image | None = None
         self.face: FaceGeometry | None = None
+        self._unaligned_detection: FaceDetectionResult | None = None
+        self._alignment_result: AlignmentResult | None = None
         self.face_count = 0
         self._photo_rotation_quarters = 0
         self._crop_orientation_landscape = False
@@ -651,6 +678,10 @@ class MainWindow(QMainWindow):
         self.cut_lines_check.setChecked(True)
         self.cut_lines_check.setAccessibleName("显示裁剪线")
         parameter_rows.addWidget(self.cut_lines_check)
+        self.auto_align_check = QCheckBox("自动摆正倾斜的头部")
+        self.auto_align_check.setChecked(True)
+        self.auto_align_check.setAccessibleName("自动摆正倾斜的头部")
+        parameter_rows.addWidget(self.auto_align_check)
         parameter_rows.addStretch(1)
 
         self.crop_view = CropView()
@@ -968,6 +999,7 @@ class MainWindow(QMainWindow):
         self.gap_spin.valueChanged.connect(self._refresh_layout)
         self.margin_spin.valueChanged.connect(self._refresh_layout)
         self.cut_lines_check.toggled.connect(self._refresh_layout)
+        self.auto_align_check.toggled.connect(self._on_auto_align_toggled)
         for radio in (
             self.original_background_radio,
             self.white_background_radio,
@@ -1149,6 +1181,8 @@ class MainWindow(QMainWindow):
         except (FileNotFoundError, OSError, ValueError) as error:
             self._original_source_image = None
             self.source_image = None
+            self._unaligned_detection = None
+            self._alignment_result = None
             self._photo_rotation_quarters = 0
             self._crop_orientation_landscape = False
             self.portrait_crop_radio.setChecked(True)
@@ -1219,11 +1253,18 @@ class MainWindow(QMainWindow):
         )
 
     def _detect_current_face_and_refresh(self) -> bool:
-        assert self.source_image is not None
+        assert self._original_source_image is not None
+        self.source_image = _rotate_image_clockwise(
+            self._original_source_image,
+            self._photo_rotation_quarters,
+        )
+        self.crop_view.set_image(self.source_image)
         try:
             detection = detect_face(np.asarray(self.source_image))
         except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
             self.face = None
+            self._unaligned_detection = None
+            self._alignment_result = None
             self.face_count = 0
             self._input_warnings = []
             self._refresh_reset_availability(face_detected=False)
@@ -1234,15 +1275,52 @@ class MainWindow(QMainWindow):
 
         if detection is None:
             self.face = None
+            self._unaligned_detection = None
+            self._alignment_result = None
             self.face_count = 0
             self._input_warnings = []
             self._refresh_crop()
             return False
 
-        self.face = detection.geometry
+        self._unaligned_detection = detection
         self.face_count = detection.face_count
-        self._refresh_crop()
+        self._align_current_detection_and_refresh()
         return True
+
+    def _align_current_detection_and_refresh(
+        self,
+        *,
+        layout_resample: Image.Resampling = Image.Resampling.LANCZOS,
+    ) -> None:
+        assert self._original_source_image is not None
+        assert self._unaligned_detection is not None
+        unaligned_image = _rotate_image_clockwise(
+            self._original_source_image,
+            self._photo_rotation_quarters,
+        )
+        target = self._current_target_size()
+        if target is None:
+            self.source_image = unaligned_image
+            self.face = self._unaligned_detection.geometry
+            self._alignment_result = None
+        else:
+            alignment = align_upright(
+                unaligned_image,
+                self._unaligned_detection,
+                target,
+                enabled=self.auto_align_check.isChecked(),
+            )
+            self._alignment_result = alignment
+            self.source_image = alignment.image
+            self.face = alignment.geometry
+        self.crop_view.set_image(self.source_image)
+        self._refresh_crop(layout_resample=layout_resample)
+
+    def _on_auto_align_toggled(self, checked: bool) -> None:
+        del checked
+        if self._unaligned_detection is None:
+            return
+        self._align_current_detection_and_refresh()
 
     def _on_spec_changed(self) -> None:
         custom = self._is_custom_spec()
@@ -1250,7 +1328,12 @@ class MainWindow(QMainWindow):
         self._refresh_crop_orientation_controls()
         self._refresh_warning_banner()
         if self.source_image is not None:
-            self._refresh_crop(layout_resample=Image.Resampling.BOX)
+            if self._unaligned_detection is not None:
+                self._align_current_detection_and_refresh(
+                    layout_resample=Image.Resampling.BOX
+                )
+            else:
+                self._refresh_crop(layout_resample=Image.Resampling.BOX)
             self._layout_refine_timer.start()
 
     def _on_custom_width_committed(self) -> None:
@@ -1302,7 +1385,10 @@ class MainWindow(QMainWindow):
 
         setattr(self, value_attribute, committed_value)
         if self._is_custom_spec() and self.source_image is not None:
-            self._refresh_crop()
+            if self._unaligned_detection is not None:
+                self._align_current_detection_and_refresh()
+            else:
+                self._refresh_crop()
 
     @staticmethod
     def _set_spinbox_invalid(spinbox: QDoubleSpinBox, invalid: bool) -> None:
@@ -1352,7 +1438,10 @@ class MainWindow(QMainWindow):
         if landscape == self._crop_orientation_landscape:
             return
         self._crop_orientation_landscape = landscape
-        self._refresh_crop()
+        if self._unaligned_detection is not None:
+            self._align_current_detection_and_refresh()
+        else:
+            self._refresh_crop()
 
     def _refresh_crop(
         self,
@@ -1380,9 +1469,9 @@ class MainWindow(QMainWindow):
                 self._input_warnings.append(
                     "检测到多张人脸，已按最大的裁剪"
                 )
-            if abs(self.face.roll_degrees) > 5.0:
-                self._input_warnings.append(
-                    f"头部倾斜 {abs(self.face.roll_degrees):.1f} 度，建议重拍"
+            if self._alignment_result is not None:
+                self._input_warnings.extend(
+                    _pose_warning_messages(self._alignment_result)
                 )
             if self.face.face_height < minimum_face_height_for_300dpi(target):
                 self._input_warnings.append("人脸太小，裁剪后像素不足")
