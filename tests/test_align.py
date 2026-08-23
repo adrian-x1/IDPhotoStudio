@@ -1,11 +1,17 @@
+from dataclasses import replace
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from core.align import align_upright
+from core.align import (
+    POSE_WARNING_THRESHOLD_DEGREES,
+    align_upright,
+    pose_warnings,
+)
 from core.crop import (
     HeadPose,
     Point,
@@ -72,7 +78,7 @@ class HeadAlignmentTests(unittest.TestCase):
 
     def test_disabled_alignment_returns_original_objects(self) -> None:
         image = Image.new("RGB", (1200, 1200), "white")
-        detection = self.detection(5.0)
+        detection = self.detection(0.757, pose_roll=1.299)
 
         result = align_upright(
             image,
@@ -83,25 +89,30 @@ class HeadAlignmentTests(unittest.TestCase):
 
         self.assertFalse(result.applied)
         self.assertFalse(result.insufficient_space)
+        self.assertAlmostEqual(result.roll_degrees, 1.299)
         self.assertIs(result.image, image)
         self.assertIs(result.geometry, detection.geometry)
 
     def test_roll_at_or_below_threshold_is_not_rotated(self) -> None:
         image = Image.new("RGB", (1200, 1200), "white")
-        for angle in (0.9, 1.0):
-            with self.subTest(angle=angle):
-                detection = self.detection(angle)
+        for landmark_angle, pose_roll in ((0.2, 0.9), (0.3, 1.0)):
+            with self.subTest(pose_roll=pose_roll):
+                detection = self.detection(
+                    landmark_angle,
+                    pose_roll=pose_roll,
+                )
 
                 result = align_upright(image, detection, self.TARGET_SIZE)
 
                 self.assertFalse(result.applied)
                 self.assertFalse(result.insufficient_space)
+                self.assertAlmostEqual(result.roll_degrees, pose_roll)
                 self.assertIs(result.image, image)
                 self.assertIs(result.geometry, detection.geometry)
 
     def test_missing_landmarks_returns_original_objects(self) -> None:
         image = Image.new("RGB", (1200, 1200), "white")
-        detection = self.detection(5.0)
+        detection = self.detection(0.757, pose_roll=1.299)
         without_landmarks = FaceDetectionResult(
             geometry=detection.geometry,
             face_count=1,
@@ -112,20 +123,27 @@ class HeadAlignmentTests(unittest.TestCase):
 
         self.assertFalse(result.applied)
         self.assertFalse(result.insufficient_space)
+        self.assertAlmostEqual(result.roll_degrees, 1.299)
         self.assertIs(result.image, image)
         self.assertIs(result.geometry, detection.geometry)
         self.assertIsNone(result.landmarks)
 
     def test_out_of_bounds_crop_falls_back_to_original_image(self) -> None:
-        image = Image.new("RGB", (1000, 1000), "white")
-        detection = self.detection(10.0, center_x=250.0)
+        image = Image.new("RGB", (1200, 1200), "white")
+        detection = self.detection(0.757, pose_roll=1.299)
 
-        result = align_upright(image, detection, self.TARGET_SIZE)
+        with patch("core.align.corners_within", return_value=False):
+            result = align_upright(image, detection, self.TARGET_SIZE)
 
         self.assertFalse(result.applied)
         self.assertTrue(result.insufficient_space)
+        self.assertAlmostEqual(result.roll_degrees, 1.299)
         self.assertIs(result.image, image)
         self.assertIs(result.geometry, detection.geometry)
+        self.assertIn(
+            "头部倾斜 1.3 度且原图余量不足，建议重拍",
+            pose_warnings(result),
+        )
 
     def test_alignment_rebuilds_geometry_with_near_zero_roll(self) -> None:
         image = Image.new("RGB", (1200, 1200), "white")
@@ -137,6 +155,7 @@ class HeadAlignmentTests(unittest.TestCase):
         )
 
         self.assertTrue(result.applied)
+        self.assertAlmostEqual(result.roll_degrees, 5.0)
         self.assertAlmostEqual(result.geometry.roll_degrees, 0.0, delta=0.5)
 
     def test_alignment_preserves_original_head_pose(self) -> None:
@@ -146,6 +165,7 @@ class HeadAlignmentTests(unittest.TestCase):
         result = align_upright(image, detection, self.TARGET_SIZE)
 
         self.assertTrue(result.applied)
+        self.assertAlmostEqual(result.roll_degrees, 5.0)
         self.assertEqual(result.geometry.head_pose, detection.geometry.head_pose)
 
     def test_alignment_keeps_native_image_size(self) -> None:
@@ -158,6 +178,7 @@ class HeadAlignmentTests(unittest.TestCase):
         )
 
         self.assertTrue(result.applied)
+        self.assertAlmostEqual(result.roll_degrees, 5.0)
         self.assertEqual(result.image.size, image.size)
 
     def test_unconfident_pose_falls_back_to_two_point_roll(self) -> None:
@@ -167,7 +188,47 @@ class HeadAlignmentTests(unittest.TestCase):
         result = align_upright(image, detection, self.TARGET_SIZE)
 
         self.assertTrue(result.applied)
+        self.assertAlmostEqual(result.roll_degrees, 5.0)
         self.assertAlmostEqual(result.geometry.roll_degrees, 0.0, delta=0.5)
+
+    def test_pose_warnings_are_not_duplicated_in_ui_or_cli(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+        forbidden_literals = (
+            "POSE_WARNING_THRESHOLD_DEGREES = ",
+            "头部倾斜",
+            "面部侧转",
+            "头部俯仰",
+        )
+        for relative_path in ("ui/main_window.py", "idphoto_cli.py"):
+            source = (project_root / relative_path).read_text(encoding="utf-8")
+            with self.subTest(path=relative_path):
+                for literal in forbidden_literals:
+                    self.assertNotIn(literal, source)
+
+    def test_pose_warnings_use_core_pose_threshold(self) -> None:
+        geometry = self.detection(0.0).geometry
+        geometry = replace(
+            geometry,
+            head_pose=HeadPose(
+                POSE_WARNING_THRESHOLD_DEGREES + 1.2,
+                -(POSE_WARNING_THRESHOLD_DEGREES + 2.3),
+                0.0,
+                1.0,
+            ),
+        )
+        alignment = align_upright(
+            Image.new("RGB", (1200, 1200), "white"),
+            FaceDetectionResult(geometry, 1, None),
+            self.TARGET_SIZE,
+        )
+
+        self.assertEqual(
+            pose_warnings(alignment),
+            [
+                "面部侧转 6.2 度，建议正视镜头",
+                "头部俯仰 7.3 度，建议平视镜头",
+            ],
+        )
 
     @staticmethod
     def _render_crop(

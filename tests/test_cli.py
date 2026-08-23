@@ -7,7 +7,11 @@ from unittest.mock import patch
 from PIL import Image
 
 import idphoto_cli
-from core.align import AlignmentResult
+from core.align import (
+    AlignmentResult,
+    POSE_WARNING_THRESHOLD_DEGREES,
+    pose_warnings,
+)
 from core.crop import (
     FaceGeometry,
     HeadPose,
@@ -95,7 +99,7 @@ class CommandLinePipelineTests(unittest.TestCase):
             )
             self.assertFalse(build.call_args.kwargs["auto_align"])
 
-    def test_pose_warning_messages_match_all_alignment_rules(self) -> None:
+    def test_pose_warnings_match_all_alignment_rules(self) -> None:
         image = Image.new("RGB", (100, 120))
         geometry = FaceGeometry(
             bbox_width=40.0,
@@ -105,8 +109,8 @@ class CommandLinePipelineTests(unittest.TestCase):
             roll_degrees=-6.25,
             face_height=40.0,
             head_pose=HeadPose(
-                idphoto_cli.POSE_WARNING_THRESHOLD_DEGREES + 1.2,
-                -(idphoto_cli.POSE_WARNING_THRESHOLD_DEGREES + 2.3),
+                POSE_WARNING_THRESHOLD_DEGREES + 1.2,
+                -(POSE_WARNING_THRESHOLD_DEGREES + 2.3),
                 -6.25,
                 1.0,
             ),
@@ -115,11 +119,12 @@ class CommandLinePipelineTests(unittest.TestCase):
             image,
             geometry,
             None,
+            roll_degrees=-6.25,
             applied=False,
             insufficient_space=True,
         )
         self.assertEqual(
-            idphoto_cli._pose_warning_messages(alignment),
+            pose_warnings(alignment),
             [
                 "头部倾斜 6.2 度且原图余量不足，建议重拍",
                 "面部侧转 6.2 度，建议正视镜头",
@@ -131,12 +136,13 @@ class CommandLinePipelineTests(unittest.TestCase):
             image,
             geometry,
             None,
+            roll_degrees=-6.25,
             applied=True,
             insufficient_space=False,
         )
         self.assertNotIn(
             "头部倾斜",
-            "".join(idphoto_cli._pose_warning_messages(applied)),
+            "".join(pose_warnings(applied)),
         )
 
         no_pose_matrix = AlignmentResult(
@@ -146,11 +152,12 @@ class CommandLinePipelineTests(unittest.TestCase):
                 head_pose=HeadPose(20.0, 20.0, -6.25, 0.0),
             ),
             None,
+            roll_degrees=-6.25,
             applied=False,
             insufficient_space=False,
         )
         self.assertEqual(
-            idphoto_cli._pose_warning_messages(no_pose_matrix),
+            pose_warnings(no_pose_matrix),
             [],
         )
 

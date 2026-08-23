@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from core.align import AlignmentResult
+from core.align import AlignmentResult, POSE_WARNING_THRESHOLD_DEGREES
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -64,7 +64,6 @@ from ui.main_window import (
     JPEG_FILE_FILTER,
     PDF_FILE_FILTER,
     PNG_FILE_FILTER,
-    POSE_WARNING_THRESHOLD_DEGREES,
     SUPPORTED_IMAGE_SUFFIXES,
     MainWindow,
 )
@@ -1495,7 +1494,14 @@ class MainWindowTests(unittest.TestCase):
         detection = FaceDetectionResult(geometry, 1)
 
         def align(image, *_args, **_kwargs):
-            return AlignmentResult(image, geometry, None, True, False)
+            return AlignmentResult(
+                image,
+                geometry,
+                None,
+                roll_degrees=geometry.roll_degrees,
+                applied=True,
+                insufficient_space=False,
+            )
 
         with (
             patch("ui.main_window.detect_face", return_value=detection),
@@ -1511,7 +1517,14 @@ class MainWindowTests(unittest.TestCase):
         detection = FaceDetectionResult(geometry, 1)
 
         def align(image, *_args, **_kwargs):
-            return AlignmentResult(image, geometry, None, False, True)
+            return AlignmentResult(
+                image,
+                geometry,
+                None,
+                roll_degrees=geometry.roll_degrees,
+                applied=False,
+                insufficient_space=True,
+            )
 
         with (
             patch("ui.main_window.detect_face", return_value=detection),
@@ -1536,8 +1549,9 @@ class MainWindowTests(unittest.TestCase):
                 image,
                 detection.geometry,
                 None,
-                False,
-                False,
+                roll_degrees=detection.geometry.roll_degrees,
+                applied=False,
+                insufficient_space=False,
             )
 
         with patch("ui.main_window.align_upright", side_effect=align):
@@ -1574,8 +1588,9 @@ class MainWindowTests(unittest.TestCase):
                 image,
                 detection.geometry,
                 None,
-                False,
-                False,
+                roll_degrees=detection.geometry.roll_degrees,
+                applied=False,
+                insufficient_space=False,
             )
 
         with patch("ui.main_window.align_upright", side_effect=align):
@@ -1606,8 +1621,9 @@ class MainWindowTests(unittest.TestCase):
                 image,
                 detection.geometry,
                 None,
-                enabled,
-                False,
+                roll_degrees=detection.geometry.roll_degrees,
+                applied=enabled,
+                insufficient_space=False,
             )
 
         with (
@@ -1643,8 +1659,9 @@ class MainWindowTests(unittest.TestCase):
                 aligned,
                 detection.geometry,
                 None,
-                True,
-                False,
+                roll_degrees=detection.geometry.roll_degrees,
+                applied=True,
+                insufficient_space=False,
             )
 
         with (

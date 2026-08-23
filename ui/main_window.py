@@ -58,7 +58,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.align import AlignmentResult, align_upright
+from core.align import AlignmentResult, align_upright, pose_warnings
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -97,9 +97,6 @@ CUSTOM_SIZE_PLACEHOLDER = "--"
 CUSTOM_SIZE_ENTRY_MAX_MM = 9999.0
 EMPTY_COUNT_TEXT = "共 — 张"
 DEFAULT_SPACING_MM = 1.0
-# ICAO 9303's conventional tolerance for ID-photo head pose.  Yaw and pitch
-# cannot be corrected by the 2D affine used for in-plane roll alignment.
-POSE_WARNING_THRESHOLD_DEGREES = 5.0
 SUPPORTED_IMAGE_SUFFIXES = (
     ".jpg",
     ".jpeg",
@@ -129,27 +126,6 @@ def _rotate_image_clockwise(
     if turns == 3:
         return image.transpose(Image.Transpose.ROTATE_90)
     return image
-
-
-def _pose_warning_messages(alignment: AlignmentResult) -> list[str]:
-    """Return the shared user-facing pose warnings for one alignment result."""
-    geometry = alignment.geometry
-    warnings: list[str] = []
-    if alignment.insufficient_space:
-        warnings.append(
-            f"头部倾斜 {abs(geometry.roll_degrees):.1f} 度且原图余量不足，建议重拍"
-        )
-    head_pose = geometry.head_pose
-    if head_pose.confidence > 0.0:
-        if abs(head_pose.yaw) > POSE_WARNING_THRESHOLD_DEGREES:
-            warnings.append(
-                f"面部侧转 {abs(head_pose.yaw):.1f} 度，建议正视镜头"
-            )
-        if abs(head_pose.pitch) > POSE_WARNING_THRESHOLD_DEGREES:
-            warnings.append(
-                f"头部俯仰 {abs(head_pose.pitch):.1f} 度，建议平视镜头"
-            )
-    return warnings
 
 
 def _resource_root() -> Path:
@@ -1471,7 +1447,7 @@ class MainWindow(QMainWindow):
                 )
             if self._alignment_result is not None:
                 self._input_warnings.extend(
-                    _pose_warning_messages(self._alignment_result)
+                    pose_warnings(self._alignment_result)
                 )
             if self.face.face_height < minimum_face_height_for_300dpi(target):
                 self._input_warnings.append("人脸太小，裁剪后像素不足")

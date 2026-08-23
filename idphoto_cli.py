@@ -8,38 +8,12 @@ import sys
 import numpy as np
 from PIL import Image, ImageOps
 
-from core.align import AlignmentResult, align_upright
+from core.align import align_upright, pose_warnings
 from core.crop import TargetSize, calculate_crop_box, integer_crop_bounds
 from core.detect import detect_face
 from core.layout import compose_sheet, solve_layout
 from core.matting import BACKGROUND_COLORS, replace_background
 from core.units import DPI
-
-
-# ICAO 9303's conventional tolerance for ID-photo head pose.  Yaw and pitch
-# cannot be corrected by the 2D affine used for in-plane roll alignment.
-POSE_WARNING_THRESHOLD_DEGREES = 5.0
-
-
-def _pose_warning_messages(alignment: AlignmentResult) -> list[str]:
-    """Return the shared user-facing pose warnings for one alignment result."""
-    geometry = alignment.geometry
-    warnings: list[str] = []
-    if alignment.insufficient_space:
-        warnings.append(
-            f"头部倾斜 {abs(geometry.roll_degrees):.1f} 度且原图余量不足，建议重拍"
-        )
-    head_pose = geometry.head_pose
-    if head_pose.confidence > 0.0:
-        if abs(head_pose.yaw) > POSE_WARNING_THRESHOLD_DEGREES:
-            warnings.append(
-                f"面部侧转 {abs(head_pose.yaw):.1f} 度，建议正视镜头"
-            )
-        if abs(head_pose.pitch) > POSE_WARNING_THRESHOLD_DEGREES:
-            warnings.append(
-                f"头部俯仰 {abs(head_pose.pitch):.1f} 度，建议平视镜头"
-            )
-    return warnings
 
 
 def _resource_root() -> Path:
@@ -88,7 +62,7 @@ def build_sheet(
     )
     image = alignment.image
     face = alignment.geometry
-    for warning in _pose_warning_messages(alignment):
+    for warning in pose_warnings(alignment):
         print(f"警告：{warning}", file=sys.stderr)
 
     crop_result = calculate_crop_box(
