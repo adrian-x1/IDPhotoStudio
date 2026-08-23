@@ -13,7 +13,12 @@ from core.units import mm_to_px
 
 
 H = 2.0177
-EYE_LINE = 0.42
+# Calibrated for the bilateral 16-point eyelid-contour anchor; the old 0.42
+# corresponded to bilateral iris centroids.  scripts/calibrate_eye_line.py used
+# 0.42 + mean(delta_y / crop_height): n=5, mean=0.349%, std=0.042%, observed
+# range=[0.280%, 0.395%].  This value is provisional until the larger sample
+# set required by the alignment plan's section 12 is available for recalibration.
+EYE_LINE = 0.4235
 # Fraction of crop height shifted upward to raise the lower edge and reduce
 # clothing in frame.  This 5% default is an empirical starting value.
 LOWER_EDGE_LIFT_RATIO = 0.05

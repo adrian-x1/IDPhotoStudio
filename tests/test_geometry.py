@@ -288,7 +288,9 @@ class GeometryTests(unittest.TestCase):
                 )),
             )
             with self.subTest(sample=measurement["sample"]):
-                self.assertLess(measurement["iris"], 1.0)
+                # The retired gaze-dependent iris anchor remains observable,
+                # but it is no longer an acceptance gate for crop alignment.
+                self.assertLess(measurement["iris"], 2.0)
                 self.assertLess(measurement["eyelids"], 1.0)
                 self.assertLess(measurement["maximum"], 3.0)
 

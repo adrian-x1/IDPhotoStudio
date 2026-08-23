@@ -78,7 +78,7 @@ def _absolute_point(landmark, image_width: int, image_height: int) -> Point:
 
 def _centroid(
     landmarks: Sequence,
-    indices: range,
+    indices: Sequence[int],
     image_width: int,
     image_height: int,
 ) -> Point:
@@ -130,7 +130,15 @@ def _candidate_from_landmarks(
     """Convert one 478-point face mesh into absolute crop geometry."""
     if len(landmarks) < 478:
         return None
-    required_indices = (10, 33, 152, 263, *range(468, 478))
+    required_indices = (
+        10,
+        33,
+        152,
+        263,
+        *range(468, 478),
+        *_RIGHT_EYE_LID,
+        *_LEFT_EYE_LID,
+    )
     required_values = (
         coordinate
         for index in required_indices
@@ -164,21 +172,21 @@ def _candidate_from_landmarks(
         chin.x - forehead.x,
         chin.y - forehead.y,
     )
-    right_iris = _centroid(
+    right_eyelid = _centroid(
         landmarks,
-        range(468, 473),
+        _RIGHT_EYE_LID,
         image_width,
         image_height,
     )
-    left_iris = _centroid(
+    left_eyelid = _centroid(
         landmarks,
-        range(473, 478),
+        _LEFT_EYE_LID,
         image_width,
         image_height,
     )
     eyes_center = Point(
-        x=(right_iris.x + left_iris.x) / 2.0,
-        y=(right_iris.y + left_iris.y) / 2.0,
+        x=(right_eyelid.x + left_eyelid.x) / 2.0,
+        y=(right_eyelid.y + left_eyelid.y) / 2.0,
     )
     outer_right = absolute_points[33]
     outer_left = absolute_points[263]

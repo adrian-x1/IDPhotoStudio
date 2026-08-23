@@ -71,8 +71,8 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
                 self.active_calls -= 1
             return SimpleNamespace(face_landmarks=[])
 
-    @staticmethod
-    def landmarks(scale: float = 1.0):
+    @classmethod
+    def landmarks(cls, scale: float = 1.0):
         points = [SimpleNamespace(x=0.5, y=0.5) for _ in range(478)]
 
         def set_point(index: int, x: float, y: float) -> None:
@@ -85,6 +85,12 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         set_point(152, 0.5, 0.8)
         set_point(33, 0.3, 0.4)
         set_point(263, 0.7, 0.4)
+        for index in cls.detect_module._RIGHT_EYE_LID:
+            if index != 33:
+                set_point(index, 0.4, 0.44)
+        for index in cls.detect_module._LEFT_EYE_LID:
+            if index != 263:
+                set_point(index, 0.6, 0.44)
         for index, x in zip(range(468, 473), (0.38, 0.39, 0.40, 0.41, 0.42)):
             set_point(index, x, 0.45)
         for index, x in zip(range(473, 478), (0.58, 0.59, 0.60, 0.61, 0.62)):
@@ -189,7 +195,7 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         options = create.call_args.args[0]
         self.assertIs(options.output_facial_transformation_matrixes, True)
 
-    def test_landmarks_produce_absolute_iris_geometry_and_euclidean_face_height(self) -> None:
+    def test_landmarks_produce_absolute_eyelid_geometry_and_euclidean_face_height(self) -> None:
         candidate = self.candidate_from_landmarks(
             self.landmarks(),
             image_width=1000,
@@ -204,7 +210,7 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         self.assertEqual(face.chin.y, 400.0)
         self.assertAlmostEqual(face.face_height, 300.0)
         self.assertAlmostEqual(face.eyes_center.x, 500.0)
-        self.assertAlmostEqual(face.eyes_center.y, 225.0)
+        self.assertAlmostEqual(face.eyes_center.y, 218.75)
         self.assertAlmostEqual(face.roll_degrees, 0.0)
         self.assertGreater(face.bbox_width, 0.0)
 
