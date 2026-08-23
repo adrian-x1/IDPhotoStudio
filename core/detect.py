@@ -1,6 +1,6 @@
 """MediaPipe FaceLandmarker adapter for crop geometry."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import sys
@@ -23,6 +23,11 @@ _landmarker_lock = threading.RLock()
 class FaceDetectionResult:
     geometry: FaceGeometry
     face_count: int
+    landmarks: Optional[np.ndarray] = field(
+        default=None,
+        compare=False,
+        repr=False,
+    )
 
 
 @dataclass(frozen=True)
@@ -235,7 +240,7 @@ def _select_largest_face(
     transformation_matrixes=None,
 ) -> Optional[FaceDetectionResult]:
     candidates = [
-        candidate
+        (candidate, landmarks)
         for index, landmarks in enumerate(face_landmarks)
         if (
             candidate := _candidate_from_landmarks(
@@ -254,10 +259,24 @@ def _select_largest_face(
     ]
     if not candidates:
         return None
-    largest = max(candidates, key=lambda candidate: candidate.envelope_area)
+    largest, largest_landmarks = max(
+        candidates,
+        key=lambda item: item[0].envelope_area,
+    )
+    absolute_landmarks = np.asarray(
+        [
+            (point.x, point.y)
+            for point in (
+                _absolute_point(landmark, image_width, image_height)
+                for landmark in largest_landmarks[:478]
+            )
+        ],
+        dtype=float,
+    )
     return FaceDetectionResult(
         geometry=largest.geometry,
         face_count=len(face_landmarks),
+        landmarks=absolute_landmarks,
     )
 
 
