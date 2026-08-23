@@ -47,7 +47,7 @@ class CropGeometryTests(unittest.TestCase):
                 result = calculate_crop_box(face, 4000, 4000, target)
                 box = result.box
                 expected_height = face.face_height * H
-                expected_width = expected_height * target.width_mm / target.height_mm
+                expected_width = expected_height * target.aspect_ratio
 
                 self.assertAlmostEqual(box.width, expected_width)
                 self.assertAlmostEqual(box.height, expected_height)
@@ -61,6 +61,9 @@ class CropGeometryTests(unittest.TestCase):
 
     def test_default_face_height_scale_is_final_target_12_candidate(self) -> None:
         self.assertEqual(H, 2.0177)
+
+    def test_target_size_exposes_its_aspect_ratio(self) -> None:
+        self.assertEqual(TargetSize(25, 35).aspect_ratio, 25 / 35)
 
     def test_lower_edge_lift_is_adjustable_and_preserves_crop_ratio(self) -> None:
         face = self.face(1000.0, Point(2000.0, 1500.0))

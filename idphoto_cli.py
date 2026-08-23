@@ -82,7 +82,7 @@ def build_sheet(
             box,
             image.width,
             image.height,
-            target_size.width_mm / target_size.height_mm,
+            target_size.aspect_ratio,
         )
     )
     finished_photo = replace_background(cropped, background)

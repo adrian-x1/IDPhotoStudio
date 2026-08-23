@@ -1438,7 +1438,7 @@ class MainWindow(QMainWindow):
 
         target = self._current_target_size()
         assert target is not None
-        aspect_ratio = target.width_mm / target.height_mm
+        aspect_ratio = target.aspect_ratio
         if self.face is not None:
             self._input_warnings = []
             if self.face_count > 1:
@@ -1501,7 +1501,7 @@ class MainWindow(QMainWindow):
                 box,
                 self.source_image.width,
                 self.source_image.height,
-                target.width_mm / target.height_mm,
+                target.aspect_ratio,
             )
         )
 
@@ -1518,7 +1518,7 @@ class MainWindow(QMainWindow):
             box,
             self.source_image.width,
             self.source_image.height,
-            target.width_mm / target.height_mm,
+            target.aspect_ratio,
         )
         integer_box = CropBox(0, 0, right - left, bottom - top)
         has_small_face_warning = "人脸太小，裁剪后像素不足" in warnings

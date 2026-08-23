@@ -54,6 +54,10 @@ class TargetSize:
     width_mm: float
     height_mm: float
 
+    @property
+    def aspect_ratio(self) -> float:
+        return self.width_mm / self.height_mm
+
 
 @dataclass(frozen=True)
 class CropBox:
@@ -84,7 +88,16 @@ def integer_crop_bounds(
     image_height: int,
     aspect_ratio: float,
 ) -> tuple[int, int, int, int]:
-    """Quantize a floating crop to centered integer bounds at one-pixel granularity."""
+    """Quantize a floating crop to centered integer bounds at one-pixel granularity.
+
+    Fixing width to ``round(box.width)`` and deriving height from it is an
+    intentional contract.  The resulting aspect-ratio error is about
+    0.02-0.03% and disappears when ``render_photo`` resizes to the exact
+    physical output dimensions.  Reducing width to optimize that negligible
+    error can cross the 300 DPI minimum from ``mm_to_px`` and cause a false
+    insufficient-resolution warning: 55 mm is 650 px, so even one pixel less
+    is below the requirement.
+    """
     if image_width <= 0 or image_height <= 0:
         raise ValueError("image dimensions must be positive")
     if aspect_ratio <= 0.0 or not math.isfinite(aspect_ratio):
@@ -149,7 +162,7 @@ def calculate_crop_box(
 ) -> CropResult:
     """Calculate a fixed-ratio crop from measured face height and eye position."""
     crop_height = face.face_height * face_height_scale
-    crop_width = crop_height * target_size.width_mm / target_size.height_mm
+    crop_width = crop_height * target_size.aspect_ratio
 
     left = face.eyes_center.x - crop_width / 2
     top = face.eyes_center.y - crop_height * (

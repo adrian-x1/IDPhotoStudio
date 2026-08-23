@@ -246,7 +246,7 @@ class HeadAlignmentTests(unittest.TestCase):
             crop_result.box,
             image.width,
             image.height,
-            target_size.width_mm / target_size.height_mm,
+            target_size.aspect_ratio,
         )
         return render_photo(
             image.crop(bounds),
