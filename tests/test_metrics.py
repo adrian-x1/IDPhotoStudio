@@ -7,7 +7,8 @@ import numpy as np
 
 from core.crop import CropBox, HeadPose, Point
 from core.geometry import apply_affine, rotation_matrix
-from core.metrics import _SYMMETRIC_PAIRS, measure
+from core.landmarks import SYMMETRIC_PAIRS
+from core.metrics import measure
 
 
 class FaceMetricsTests(unittest.TestCase):
@@ -19,7 +20,7 @@ class FaceMetricsTests(unittest.TestCase):
     @classmethod
     def symmetric_landmarks(cls) -> np.ndarray:
         points = np.full((478, 2), (cls.CENTER_X, cls.CENTER_Y), dtype=float)
-        for pair_index, (right, left) in enumerate(_SYMMETRIC_PAIRS):
+        for pair_index, (right, left) in enumerate(SYMMETRIC_PAIRS):
             y = 200.0 + pair_index * 20.0
             points[right] = (cls.CENTER_X - 100.0, y)
             points[left] = (cls.CENTER_X + 100.0, y)

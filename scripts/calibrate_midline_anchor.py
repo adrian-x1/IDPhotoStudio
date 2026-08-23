@@ -16,15 +16,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.crop import Point, TargetSize, calculate_crop_box
+from core.crop import TargetSize, calculate_crop_box
 from core.detect import detect_face
-from core.metrics import _SYMMETRIC_PAIRS as P13_PAIRS, measure
+from core.landmarks import NOSE_BRIDGE_POINTS, NOSE_WING_PAIRS, SYMMETRIC_PAIRS
+from core.metrics import measure
 
 
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 _TARGET_SIZE = TargetSize(25.0, 35.0)
-_NOSE_WING_PAIRS = ((98, 327), (115, 344))
-_NOSE_BRIDGE_POINTS = (168, 6, 197, 195, 4, 1, 5, 19, 94, 2)
 _AGGREGATIONS = ("mean", "trimmed_mean", "median")
 _AGGREGATION_LABELS = {
     "mean": "均值",
@@ -32,14 +31,17 @@ _AGGREGATION_LABELS = {
     "median": "中位数",
 }
 _CANDIDATE_POINT_SETS = (
-    ("P13", tuple(P13_PAIRS), ()),
-    ("P13 + 鼻翼", tuple(P13_PAIRS) + _NOSE_WING_PAIRS, ()),
+    ("P13", tuple(SYMMETRIC_PAIRS), ()),
+    ("P13 + 鼻翼", tuple(SYMMETRIC_PAIRS) + tuple(NOSE_WING_PAIRS), ()),
     (
         "P13 + 鼻翼 + 鼻梁",
-        tuple(P13_PAIRS) + _NOSE_WING_PAIRS,
-        _NOSE_BRIDGE_POINTS,
+        tuple(SYMMETRIC_PAIRS) + tuple(NOSE_WING_PAIRS),
+        NOSE_BRIDGE_POINTS,
     ),
 )
+
+# Backward-compatible test/calibration name for the historical 13-pair set.
+P13_PAIRS = SYMMETRIC_PAIRS
 
 
 def aggregate_anchor_x(values, method: str) -> float:
@@ -123,7 +125,7 @@ def _sample_paths(directory: Path) -> list[Path]:
 def _alignment_accuracy(detection, image: Image.Image, anchor_x: float):
     geometry = replace(
         detection.geometry,
-        eyes_center=Point(anchor_x, detection.geometry.eyes_center.y),
+        midline_x=anchor_x,
     )
     crop = calculate_crop_box(
         geometry,

@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 
 from core.crop import H, Point
-from core.detect import _LEFT_EYE_LID, _RIGHT_EYE_LID
 from core.geometry import apply_affine, rotation_matrix
+from core.landmarks import LEFT_EYE_LID, RIGHT_EYE_LID
 
 
 class CalibrateEyeLineTests(unittest.TestCase):
@@ -31,8 +31,8 @@ class CalibrateEyeLineTests(unittest.TestCase):
         points = np.full((478, 2), (500.0, 500.0), dtype=float)
         points[10] = (500.0, 200.0)
         points[152] = (500.0, 600.0)
-        points[_RIGHT_EYE_LID] = (400.0, 300.0)
-        points[_LEFT_EYE_LID] = (600.0, 300.0)
+        points[RIGHT_EYE_LID] = (400.0, 300.0)
+        points[LEFT_EYE_LID] = (600.0, 300.0)
         points[list(range(468, 473))] = (400.0, 290.0)
         points[list(range(473, 478))] = (600.0, 290.0)
         return points

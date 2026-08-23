@@ -13,14 +13,16 @@ from mediapipe.tasks.python.vision import FaceLandmarker, FaceLandmarkerOptions
 import numpy as np
 
 from core.crop import FaceGeometry, HeadPose, Point
+from core.landmarks import (
+    LEFT_EYE_LID as _LEFT_EYE_LID,
+    MIDLINE_ANCHOR_PAIRS,
+    OUTER_EYE_CORNERS,
+    RIGHT_EYE_LID as _RIGHT_EYE_LID,
+)
 
 
 _landmarker: Optional[FaceLandmarker] = None
 _landmarker_lock = threading.RLock()
-
-_RIGHT_EYE_LID = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
-_LEFT_EYE_LID = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398]
-
 
 @dataclass(frozen=True)
 class FaceDetectionResult:
@@ -120,8 +122,9 @@ def _decompose_head_pose(matrix) -> HeadPose:
 
 
 def _roll_degrees_from_points(points: np.ndarray) -> float:
-    outer_right = points[33]
-    outer_left = points[263]
+    right_index, left_index = OUTER_EYE_CORNERS
+    outer_right = points[right_index]
+    outer_left = points[left_index]
     return _normalize_roll(
         math.degrees(
             math.atan2(
@@ -143,12 +146,12 @@ def geometry_from_landmarks(
 
     required_indices = (
         10,
-        33,
         152,
-        263,
+        *OUTER_EYE_CORNERS,
         *range(468, 478),
         *_RIGHT_EYE_LID,
         *_LEFT_EYE_LID,
+        *(index for pair in MIDLINE_ANCHOR_PAIRS for index in pair),
     )
     if not np.isfinite(point_array[list(required_indices)]).all():
         return None
@@ -179,6 +182,14 @@ def geometry_from_landmarks(
         x=(right_eyelid.x + left_eyelid.x) / 2.0,
         y=(right_eyelid.y + left_eyelid.y) / 2.0,
     )
+    midline_x = float(
+        np.mean(
+            [
+                (point_array[right, 0] + point_array[left, 0]) / 2.0
+                for right, left in MIDLINE_ANCHOR_PAIRS
+            ]
+        )
+    )
     roll_degrees = _roll_degrees_from_points(point_array)
     values = (
         bbox_width,
@@ -188,6 +199,7 @@ def geometry_from_landmarks(
         forehead.y,
         eyes_center.x,
         eyes_center.y,
+        midline_x,
         roll_degrees,
         face_height,
     )
@@ -202,6 +214,7 @@ def geometry_from_landmarks(
         roll_degrees=roll_degrees,
         face_height=face_height,
         head_pose=head_pose,
+        midline_x=midline_x,
     )
 
 

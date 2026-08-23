@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from core.landmarks import MIDLINE_ANCHOR_PAIRS
+
 
 class FaceDetectionIntegrationTests(unittest.TestCase):
     @classmethod
@@ -211,8 +213,30 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(face.face_height, 300.0)
         self.assertAlmostEqual(face.eyes_center.x, 500.0)
         self.assertAlmostEqual(face.eyes_center.y, 218.75)
+        self.assertAlmostEqual(face.midline_x, 500.0)
         self.assertAlmostEqual(face.roll_degrees, 0.0)
         self.assertGreater(face.bbox_width, 0.0)
+
+    def test_midline_anchor_is_mean_of_configured_pair_midpoints(self) -> None:
+        landmarks = self.landmarks()
+        expected_normalized_x = 0.53
+        for right, left in MIDLINE_ANCHOR_PAIRS:
+            right_point = landmarks[right]
+            left_point = landmarks[left]
+            landmarks[right] = SimpleNamespace(x=0.48, y=right_point.y)
+            landmarks[left] = SimpleNamespace(x=0.58, y=left_point.y)
+
+        candidate = self.candidate_from_landmarks(
+            landmarks,
+            image_width=1000,
+            image_height=500,
+        )
+
+        self.assertIsNotNone(candidate)
+        self.assertAlmostEqual(
+            candidate.geometry.midline_x,
+            expected_normalized_x * 1000,
+        )
 
     def test_face_height_is_rotation_invariant(self) -> None:
         landmarks = self.landmarks()

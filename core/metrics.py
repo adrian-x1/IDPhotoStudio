@@ -6,28 +6,12 @@ import math
 import numpy as np
 
 from core.crop import CropBox, FaceGeometry, HeadPose, Point
+from core.landmarks import OUTER_EYE_CORNERS, SYMMETRIC_PAIRS as _SYMMETRIC_PAIRS
 
 
 # ICAO 9303's conventional tolerance for ID-photo head pose.  Roll, yaw, and
 # pitch share the same warning threshold.
 POSE_WARNING_THRESHOLD_DEGREES = 5.0
-
-
-_SYMMETRIC_PAIRS = [
-    (33, 263),   # outer eye corners
-    (133, 362),  # inner eye corners
-    (61, 291),   # mouth corners
-    (46, 276),   # outer brows
-    (105, 334),  # middle brows
-    (107, 336),  # inner brows
-    (234, 454),  # outer cheeks
-    (58, 288),   # jaw
-    (172, 397),  # jaw
-    (136, 365),  # jaw
-    (150, 379),  # jaw
-    (176, 400),  # jaw
-    (132, 361),  # preauricular points
-]
 
 
 def effective_roll_degrees(geometry: FaceGeometry) -> float:
@@ -150,7 +134,10 @@ def measure(
         x=(box.left + box.right) / 2.0,
         y=(box.top + box.bottom) / 2.0,
     )
-    inter_ocular_distance = float(np.linalg.norm(points[263] - points[33]))
+    right_eye_index, left_eye_index = OUTER_EYE_CORNERS
+    inter_ocular_distance = float(
+        np.linalg.norm(points[left_eye_index] - points[right_eye_index])
+    )
     if inter_ocular_distance <= 0.0:
         raise ValueError("outer eye corners must have positive separation")
 
@@ -177,7 +164,7 @@ def measure(
 
     # Appendix A's eyeMidpoint uses the outer corners (#33/#263).  It is
     # deliberately independent from the eyelid-centroid crop anchor.
-    eye_midpoint = _midpoint(points, 33, 263)
+    eye_midpoint = _midpoint(points, *OUTER_EYE_CORNERS)
     mouth_center = _midpoint(points, 61, 291)
     deviation_arguments = (
         crop_center.x,

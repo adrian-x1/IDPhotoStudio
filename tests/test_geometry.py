@@ -21,16 +21,7 @@ from core.geometry import (
     invert_affine,
     rotation_matrix,
 )
-
-
-_RIGHT_EYE_LID = [
-    33, 7, 163, 144, 145, 153, 154, 155,
-    133, 173, 157, 158, 159, 160, 161, 246,
-]
-_LEFT_EYE_LID = [
-    362, 382, 381, 380, 374, 373, 390, 249,
-    263, 466, 388, 387, 386, 385, 384, 398,
-]
+from core.landmarks import LEFT_EYE_LID, RIGHT_EYE_LID
 
 
 def _private_sample_paths() -> list[Path]:
@@ -75,12 +66,12 @@ def _measure_private_sample_alignment(sample_paths: list[Path]):
         iris_before = np.mean(transformed[468:478], axis=0)
         iris_after = np.mean(detection_after.landmarks[468:478], axis=0)
         eyelids_before = (
-            np.mean(transformed[_RIGHT_EYE_LID], axis=0)
-            + np.mean(transformed[_LEFT_EYE_LID], axis=0)
+            np.mean(transformed[RIGHT_EYE_LID], axis=0)
+            + np.mean(transformed[LEFT_EYE_LID], axis=0)
         ) / 2.0
         eyelids_after = (
-            np.mean(detection_after.landmarks[_RIGHT_EYE_LID], axis=0)
-            + np.mean(detection_after.landmarks[_LEFT_EYE_LID], axis=0)
+            np.mean(detection_after.landmarks[RIGHT_EYE_LID], axis=0)
+            + np.mean(detection_after.landmarks[LEFT_EYE_LID], axis=0)
         ) / 2.0
         face_height_before = float(
             np.linalg.norm(transformed[152] - transformed[10])
@@ -217,6 +208,7 @@ class GeometryTests(unittest.TestCase):
                     roll_degrees=degrees,
                     face_height=float(np.linalg.norm(chin - forehead)),
                     head_pose=HeadPose(0.0, 0.0, degrees, 1.0),
+                    midline_x=float(rotated_eyes[0]),
                 )
 
                 crop = calculate_crop_box(

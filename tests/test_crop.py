@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 import unittest
 
@@ -36,6 +37,7 @@ class CropGeometryTests(unittest.TestCase):
             roll_degrees=0.0,
             face_height=bbox_width,
             head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
+            midline_x=eyes_center.x,
         )
 
     def test_all_specs_follow_face_height_geometry(self) -> None:
@@ -58,6 +60,20 @@ class CropGeometryTests(unittest.TestCase):
                 )
                 self.assertFalse(result.insufficient_space)
                 self.assertFalse(result.insufficient_resolution)
+
+    def test_midline_controls_horizontal_crop_without_changing_eye_line(self) -> None:
+        face = replace(
+            self.face(1000.0, Point(2000.0, 1500.0)),
+            midline_x=2150.0,
+        )
+
+        box = calculate_crop_box(face, 4000, 4000, TargetSize(25, 35)).box
+
+        self.assertAlmostEqual((box.left + box.right) / 2.0, face.midline_x)
+        self.assertAlmostEqual(
+            (face.eyes_center.y - box.top) / box.height,
+            EYE_LINE + LOWER_EDGE_LIFT_RATIO,
+        )
 
     def test_default_face_height_scale_is_final_target_12_candidate(self) -> None:
         self.assertEqual(H, 2.0177)

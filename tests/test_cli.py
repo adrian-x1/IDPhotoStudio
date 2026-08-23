@@ -30,6 +30,7 @@ class CommandLinePipelineTests(unittest.TestCase):
             roll_degrees=0.0,
             face_height=400.0,
             head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
+            midline_x=500.0,
         )
         detection = FaceDetectionResult(face, 1)
         with TemporaryDirectory() as temp_dir:
@@ -99,6 +100,7 @@ class CommandLinePipelineTests(unittest.TestCase):
                 -6.25,
                 1.0,
             ),
+            midline_x=50.0,
         )
         self.assertEqual(
             pose_warnings(geometry),

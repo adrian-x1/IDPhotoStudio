@@ -87,6 +87,7 @@ class MainWindowTests(unittest.TestCase):
             roll_degrees=0.0,
             face_height=400.0,
             head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
+            midline_x=500.0,
         )
         self.detection = FaceDetectionResult(self.face, 1)
         self.window = MainWindow()

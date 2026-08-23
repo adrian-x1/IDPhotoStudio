@@ -15,8 +15,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.crop import EYE_LINE, H, Point
-from core.detect import _LEFT_EYE_LID, _RIGHT_EYE_LID, detect_face
+from core.detect import detect_face
 from core.geometry import apply_affine, rotation_matrix
+from core.landmarks import LEFT_EYE_LID, RIGHT_EYE_LID
 
 
 # Historical anchors that are about to be replaced; retained here only for
@@ -46,8 +47,8 @@ def _measure_eye_line_offset(
 
     eyelid_anchor = _bilateral_anchor(
         points,
-        _RIGHT_EYE_LID,
-        _LEFT_EYE_LID,
+        RIGHT_EYE_LID,
+        LEFT_EYE_LID,
     )
     matrix = rotation_matrix(
         Point(x=float(eyelid_anchor[0]), y=float(eyelid_anchor[1])),
@@ -56,8 +57,8 @@ def _measure_eye_line_offset(
     corrected = apply_affine(matrix, points)
     corrected_eyelid = _bilateral_anchor(
         corrected,
-        _RIGHT_EYE_LID,
-        _LEFT_EYE_LID,
+        RIGHT_EYE_LID,
+        LEFT_EYE_LID,
     )
     corrected_iris = _bilateral_anchor(
         corrected,

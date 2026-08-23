@@ -4,12 +4,8 @@ from unittest.mock import patch
 import numpy as np
 
 from core.crop import HeadPose, Point
-from core.detect import (
-    _LEFT_EYE_LID,
-    _RIGHT_EYE_LID,
-    eyelid_centers,
-    geometry_from_landmarks,
-)
+from core.detect import eyelid_centers, geometry_from_landmarks
+from core.landmarks import LEFT_EYE_LID, RIGHT_EYE_LID
 
 
 class EyelidCentersTests(unittest.TestCase):
@@ -18,8 +14,8 @@ class EyelidCentersTests(unittest.TestCase):
         points = np.full((478, 2), (500.0, 400.0), dtype=float)
         points[10] = (500.0, 200.0)
         points[152] = (500.0, 700.0)
-        points[_RIGHT_EYE_LID] = (380.0, 410.0)
-        points[_LEFT_EYE_LID] = (640.0, 390.0)
+        points[RIGHT_EYE_LID] = (380.0, 410.0)
+        points[LEFT_EYE_LID] = (640.0, 390.0)
         points[33] = (350.0, 400.0)
         points[263] = (650.0, 400.0)
         return points

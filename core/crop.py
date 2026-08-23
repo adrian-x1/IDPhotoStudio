@@ -47,6 +47,7 @@ class FaceGeometry:
     roll_degrees: float
     face_height: float
     head_pose: HeadPose
+    midline_x: float
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,7 @@ def calculate_crop_box(
     crop_height = face.face_height * face_height_scale
     crop_width = crop_height * target_size.aspect_ratio
 
-    left = face.eyes_center.x - crop_width / 2
+    left = face.midline_x - crop_width / 2
     top = face.eyes_center.y - crop_height * (
         EYE_LINE + lower_edge_lift_ratio
     )
@@ -179,7 +180,7 @@ def calculate_crop_box(
         fit_scale = min(image_width / crop_width, image_height / crop_height)
         crop_width *= fit_scale
         crop_height *= fit_scale
-        left = face.eyes_center.x - crop_width / 2
+        left = face.midline_x - crop_width / 2
         top = face.eyes_center.y - crop_height * (
             EYE_LINE + lower_edge_lift_ratio
         )
