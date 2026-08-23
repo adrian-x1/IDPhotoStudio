@@ -5,7 +5,12 @@ import math
 
 import numpy as np
 
-from core.crop import CropBox, HeadPose, Point
+from core.crop import CropBox, FaceGeometry, HeadPose, Point
+
+
+# ICAO 9303's conventional tolerance for ID-photo head pose.  Roll, yaw, and
+# pitch share the same warning threshold.
+POSE_WARNING_THRESHOLD_DEGREES = 5.0
 
 
 _SYMMETRIC_PAIRS = [
@@ -23,6 +28,33 @@ _SYMMETRIC_PAIRS = [
     (176, 400),  # jaw
     (132, 361),  # preauricular points
 ]
+
+
+def effective_roll_degrees(geometry: FaceGeometry) -> float:
+    """Use matrix roll (measured 3.5x more accurate), else the two-point estimate."""
+    head_pose = geometry.head_pose
+    if head_pose.confidence > 0.0:
+        return head_pose.roll
+    return geometry.roll_degrees
+
+
+def pose_warnings(geometry: FaceGeometry) -> list[str]:
+    """Return user-facing pose warnings for one detected face."""
+    warnings: list[str] = []
+    roll = effective_roll_degrees(geometry)
+    if abs(roll) > POSE_WARNING_THRESHOLD_DEGREES:
+        warnings.append(f"头部倾斜 {abs(roll):.1f} 度，建议重拍")
+    head_pose = geometry.head_pose
+    if head_pose.confidence > 0.0:
+        if abs(head_pose.yaw) > POSE_WARNING_THRESHOLD_DEGREES:
+            warnings.append(
+                f"面部侧转 {abs(head_pose.yaw):.1f} 度，建议正视镜头"
+            )
+        if abs(head_pose.pitch) > POSE_WARNING_THRESHOLD_DEGREES:
+            warnings.append(
+                f"头部俯仰 {abs(head_pose.pitch):.1f} 度，建议平视镜头"
+            )
+    return warnings
 
 
 @dataclass(frozen=True)

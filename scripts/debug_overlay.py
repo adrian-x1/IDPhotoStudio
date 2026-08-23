@@ -15,10 +15,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.align import align_upright
 from core.crop import Point, TargetSize, calculate_crop_box
 from core.detect import detect_face, eyelid_centers
-from core.metrics import FaceMetrics, HorizontalDeviation, measure
+from core.metrics import (
+    FaceMetrics,
+    HorizontalDeviation,
+    effective_roll_degrees,
+    measure,
+)
 
 
 DEFAULT_SPEC = "一寸"
@@ -70,8 +74,7 @@ def _format_deviation(
     )
 
 
-def _metric_lines(metrics: FaceMetrics, *, applied: bool,
-                  insufficient_space: bool) -> list[str]:
+def _metric_lines(metrics: FaceMetrics, *, roll_degrees: float) -> list[str]:
     roll_source = (
         "pose matrix"
         if metrics.head_pose.confidence > 0.0
@@ -80,9 +83,7 @@ def _metric_lines(metrics: FaceMetrics, *, applied: bool,
     return [
         f"yaw: {metrics.head_pose.yaw:+.3f} deg",
         f"pitch: {metrics.head_pose.pitch:+.3f} deg",
-        f"roll: {metrics.head_pose.roll:+.3f} deg ({roll_source})",
-        f"applied: {applied}",
-        f"insufficient_space: {insufficient_space}",
+        f"roll: {roll_degrees:+.3f} deg ({roll_source})",
         (
             "facial_axis_residual: "
             f"{metrics.facial_axis_residual * 100.0:.3f}% IOD "
@@ -131,9 +132,8 @@ def build_overlay(
     output_path: str | Path | None = None,
     *,
     spec_name: str = DEFAULT_SPEC,
-    auto_align: bool = True,
 ) -> Path:
-    """Detect, align, annotate, and save one diagnostic PNG."""
+    """Detect, annotate, and save one diagnostic PNG."""
     specs = _load_specs()
     if spec_name not in specs:
         raise ValueError(f"unknown photo specification: {spec_name}")
@@ -148,28 +148,22 @@ def build_overlay(
 
     spec = specs[spec_name]
     target_size = TargetSize(spec["width_mm"], spec["height_mm"])
-    alignment = align_upright(
-        image,
-        detection,
-        target_size,
-        enabled=auto_align,
-    )
-    if alignment.landmarks is None:
+    if detection.landmarks is None:
         raise RuntimeError("人脸检测结果缺少关键点，无法生成几何标注图")
 
     crop_result = calculate_crop_box(
-        alignment.geometry,
-        alignment.image.width,
-        alignment.image.height,
+        detection.geometry,
+        image.width,
+        image.height,
         target_size,
     )
     metrics = measure(
-        alignment.landmarks,
+        detection.landmarks,
         crop_result.box,
-        alignment.geometry.head_pose,
+        detection.geometry.head_pose,
     )
 
-    overlay = alignment.image.copy()
+    overlay = image.copy()
     drawing = ImageDraw.Draw(overlay, "RGBA")
     box = crop_result.box
     drawing.rectangle(
@@ -200,13 +194,13 @@ def build_overlay(
         width=4,
     )
 
-    points = alignment.landmarks
+    points = detection.landmarks
     right_eye, left_eye = eyelid_centers(points)
     _draw_marker(drawing, right_eye, "right eyelid center", "#00ff85")
     _draw_marker(drawing, left_eye, "left eyelid center", "#3a86ff")
     _draw_marker(
         drawing,
-        alignment.geometry.eyes_center,
+        detection.geometry.eyes_center,
         "eyelid midpoint anchor",
         "#ffffff",
     )
@@ -219,8 +213,7 @@ def build_overlay(
         drawing,
         _metric_lines(
             metrics,
-            applied=alignment.applied,
-            insufficient_space=alignment.insufficient_space,
+            roll_degrees=effective_roll_degrees(detection.geometry),
         ),
     )
 
@@ -238,11 +231,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("input_path", help="输入人像图片路径")
     parser.add_argument("--output", help="输出 PNG 路径")
     parser.add_argument("--spec", choices=tuple(specs), default=DEFAULT_SPEC)
-    parser.add_argument(
-        "--no-auto-align",
-        action="store_true",
-        help="关闭头部自动摆正",
-    )
     args = parser.parse_args(argv)
 
     try:
@@ -250,7 +238,6 @@ def main(argv: list[str] | None = None) -> int:
             args.input_path,
             args.output,
             spec_name=args.spec,
-            auto_align=not args.no_auto_align,
         )
     except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
         print(f"错误：{error}", file=sys.stderr)

@@ -8,11 +8,11 @@ import sys
 import numpy as np
 from PIL import Image, ImageOps
 
-from core.align import align_upright, pose_warnings
 from core.crop import TargetSize, calculate_crop_box, integer_crop_bounds
 from core.detect import detect_face
 from core.layout import compose_sheet, solve_layout
 from core.matting import BACKGROUND_COLORS, replace_background
+from core.metrics import pose_warnings
 from core.units import DPI
 
 
@@ -34,8 +34,6 @@ def build_sheet(
     background: str,
     output_dir: str | Path = "out",
     draw_cut_lines: bool = True,
-    *,
-    auto_align: bool = True,
 ) -> Path:
     """Run detection, crop, matting, and layout, then save one 300 DPI PNG."""
     specs = _load_specs()
@@ -54,15 +52,8 @@ def build_sheet(
 
     spec = specs[spec_name]
     target_size = TargetSize(spec["width_mm"], spec["height_mm"])
-    alignment = align_upright(
-        image,
-        detection,
-        target_size,
-        enabled=auto_align,
-    )
-    image = alignment.image
-    face = alignment.geometry
-    for warning in pose_warnings(alignment):
+    face = detection.geometry
+    for warning in pose_warnings(face):
         print(f"警告：{warning}", file=sys.stderr)
 
     crop_result = calculate_crop_box(
@@ -110,11 +101,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("background", choices=tuple(BACKGROUND_COLORS), help="底色")
     parser.add_argument("--output-dir", default="out", help="输出目录，默认 out/")
     parser.add_argument("--no-cut-lines", action="store_true", help="关闭裁剪参考线")
-    parser.add_argument(
-        "--no-auto-align",
-        action="store_true",
-        help="关闭头部自动摆正",
-    )
     args = parser.parse_args(argv)
 
     try:
@@ -124,7 +110,6 @@ def main(argv: list[str] | None = None) -> int:
             args.background,
             output_dir=args.output_dir,
             draw_cut_lines=not args.no_cut_lines,
-            auto_align=not args.no_auto_align,
         )
     except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"错误：{error}\n")
