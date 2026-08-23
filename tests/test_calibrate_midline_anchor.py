@@ -73,6 +73,18 @@ class CalibrateMidlineAnchorTests(unittest.TestCase):
         self.assertEqual(scale, 0.5)
         self.assertEqual(half_image.size, (10, 6))
 
+    def test_scale_variant_reports_actual_rounded_x_scale(self) -> None:
+        image = Image.new("RGB", (1122, 20), "gray")
+
+        variants = list(self.calibration.perturbation_variants(image))
+        _name, resized, scale = next(
+            variant for variant in variants if variant[0] == "scale_0.75"
+        )
+
+        self.assertEqual(resized.width, 842)
+        self.assertEqual(scale, resized.width / image.width)
+        self.assertNotEqual(scale, 0.75)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,9 @@
-from io import BytesIO
+import importlib.util
 from pathlib import Path
 import unittest
 
 import numpy as np
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageOps
 
 from core.crop import TargetSize, calculate_crop_box
 from core.detect import detect_face
@@ -17,7 +17,19 @@ TARGET_SIZE = TargetSize(25.0, 35.0)
 class StabilityIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        samples_dir = Path(__file__).resolve().parents[1] / "samples"
+        project_root = Path(__file__).resolve().parents[1]
+        script_path = project_root / "scripts" / "calibrate_midline_anchor.py"
+        spec = importlib.util.spec_from_file_location(
+            "scripts._stability_midline_calibration",
+            script_path,
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("could not load calibrate_midline_anchor.py")
+        calibration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(calibration)
+        cls.perturbation_variants = staticmethod(calibration.perturbation_variants)
+
+        samples_dir = project_root / "samples"
         cls.sample_paths = sorted(
             {
                 path
@@ -34,34 +46,6 @@ class StabilityIntegrationTests(unittest.TestCase):
     def _load_image(sample_path: Path) -> Image.Image:
         with Image.open(sample_path) as opened:
             return ImageOps.exif_transpose(opened).convert("RGB")
-
-    @staticmethod
-    def _variants(image: Image.Image):
-        yield "original", image, 1.0
-        for scale in (0.75, 0.5):
-            size = (
-                round(image.width * scale),
-                round(image.height * scale),
-            )
-            yield (
-                f"scale_{scale}",
-                image.resize(size, Image.Resampling.LANCZOS),
-                scale,
-            )
-        for quality in (90, 75, 60):
-            encoded = BytesIO()
-            image.save(encoded, format="JPEG", quality=quality)
-            encoded.seek(0)
-            with Image.open(encoded) as opened:
-                jpeg = opened.convert("RGB")
-                jpeg.load()
-            yield f"jpeg_q{quality}", jpeg, 1.0
-        for brightness in (0.9, 1.1):
-            yield (
-                f"brightness_{brightness}",
-                ImageEnhance.Brightness(image).enhance(brightness),
-                1.0,
-            )
 
     def _detect(self, image: Image.Image, sample: str, variant: str):
         detection = detect_face(np.asarray(image))
@@ -86,7 +70,7 @@ class StabilityIntegrationTests(unittest.TestCase):
             with self.subTest(sample=sample_path.name):
                 image = self._load_image(sample_path)
                 measurements = []
-                for variant_name, variant_image, scale in self._variants(image):
+                for variant_name, variant_image, scale in self.perturbation_variants(image):
                     detection = self._detect(
                         variant_image,
                         sample_path.name,
@@ -105,7 +89,7 @@ class StabilityIntegrationTests(unittest.TestCase):
                     )
                     measurements.append(
                         (
-                            detection.geometry.eyes_center.x / scale,
+                            detection.geometry.midline_x / scale,
                             detection.geometry.head_pose.roll,
                             metrics.crop_center.x / scale,
                             metrics.inter_ocular_distance / scale,
@@ -200,24 +184,13 @@ class StabilityIntegrationTests(unittest.TestCase):
                 )
                 detected = self._detect(small, sample_path.name, "width_480")
                 scale_x = small.width / image.width
-                scale_y = small.height / image.height
-                original_anchor = np.asarray(
-                    [
-                        original.geometry.eyes_center.x,
-                        original.geometry.eyes_center.y,
-                    ]
-                )
-                restored_anchor = np.asarray(
-                    [
-                        detected.geometry.eyes_center.x / scale_x,
-                        detected.geometry.eyes_center.y / scale_y,
-                    ]
-                )
+                original_anchor = original.geometry.midline_x
+                restored_anchor = detected.geometry.midline_x / scale_x
                 original_iod = float(
                     np.linalg.norm(original.landmarks[263] - original.landmarks[33])
                 )
                 anchor_delta = (
-                    float(np.linalg.norm(restored_anchor - original_anchor))
+                    abs(restored_anchor - original_anchor)
                     / original_iod
                     * 100.0
                 )
@@ -226,8 +199,8 @@ class StabilityIntegrationTests(unittest.TestCase):
                     f"low_resolution {sample_path.name} "
                     f"anchor_delta={anchor_delta:.6f}%IOD"
                 )
-                # Section 8.4 allows 1.2% IOD across eight variants including
-                # 0.5x.  Width 480 is more extreme, so 2.0% is conservative.
+                # Section 8.4 allows 1.2% IOD across the eight standard
+                # variants.  Width 480 is more extreme, so 2.0% is conservative.
                 self.assertLess(anchor_delta, 2.0)
 
 

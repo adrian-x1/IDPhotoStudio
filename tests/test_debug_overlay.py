@@ -3,6 +3,7 @@ from importlib import util
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,34 @@ class DebugOverlayTests(unittest.TestCase):
     def test_exposes_build_and_command_line_entry_points(self) -> None:
         self.assertTrue(callable(self.overlay.build_overlay))
         self.assertTrue(callable(self.overlay.main))
+
+    def test_metric_lines_include_lower_face_acceptance_measurement(self) -> None:
+        deviation = SimpleNamespace(iod_percent=1.801, pixels=12.345)
+        metrics = SimpleNamespace(
+            head_pose=SimpleNamespace(yaw=0.0, pitch=0.0, confidence=1.0),
+            facial_axis_residual=0.01,
+            facial_axis_residual_pixels=2.0,
+            eye_midpoint=deviation,
+            nose_tip=deviation,
+            mouth_center=deviation,
+            chin=deviation,
+            forehead=deviation,
+            lower_face_mean_absolute_offset=deviation,
+        )
+
+        lines = self.overlay._metric_lines(metrics, roll_degrees=0.0)
+
+        self.assertIn(
+            "lower_face_mean_absolute_offset: +1.801% IOD (+12.345 px)",
+            lines,
+        )
+
+    def test_overlay_distinguishes_horizontal_and_vertical_anchors(self) -> None:
+        source = SCRIPT_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("detection.geometry.midline_x", source)
+        self.assertIn("水平锚点（面部中轴）", source)
+        self.assertIn("纵向锚点（眼睑质心）", source)
 
     def test_no_face_exits_nonzero_without_a_traceback(self) -> None:
         with TemporaryDirectory() as directory:

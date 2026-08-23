@@ -81,18 +81,27 @@ def candidate_anchor_x(
 
 
 def perturbation_variants(image: Image.Image):
-    """Return the shared eight stability variants as (name, image, scale)."""
+    """Return variants as (name, image, actual x scale) for x-coordinate recovery.
+
+    Width and height are rounded independently, so the returned scale only
+    restores x coordinates and must not be used to restore y coordinates.
+    """
     variants = [("original", image, 1.0)]
     for scale in (0.75, 0.5):
         size = (
             round(image.width * scale),
             round(image.height * scale),
         )
+        resized = image.resize(size, Image.Resampling.LANCZOS)
+        # Use the achieved width ratio, not the nominal request.  Question
+        # image.png reaches 842/1122 = 0.750446 at 0.75x; restoring with 0.75
+        # alone contributes a measured 0.134% IOD of false anchor jitter.
+        actual_scale = resized.width / image.width
         variants.append(
             (
                 f"scale_{scale}",
-                image.resize(size, Image.Resampling.LANCZOS),
-                scale,
+                resized,
+                actual_scale,
             )
         )
     for quality in (90, 75, 60):

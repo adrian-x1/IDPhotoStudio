@@ -26,6 +26,26 @@ from core.metrics import (
 
 
 DEFAULT_SPEC = "一寸"
+_ANNOTATION_FONT_PATHS = (
+    Path("/Library/Fonts/Arial Unicode.ttf"),
+    Path("/System/Library/Fonts/STHeiti Light.ttc"),
+    Path("C:/Windows/Fonts/msyh.ttc"),
+    Path("C:/Windows/Fonts/simhei.ttf"),
+    Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+)
+
+
+def _load_annotation_font():
+    for font_path in _ANNOTATION_FONT_PATHS:
+        if font_path.is_file():
+            try:
+                return ImageFont.truetype(str(font_path), size=16)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+_ANNOTATION_FONT = _load_annotation_font()
 
 
 def _load_specs() -> dict[str, dict[str, int]]:
@@ -51,8 +71,14 @@ def _draw_marker(
         outline="black",
         width=2,
     )
-    drawing.text((point.x + 9, point.y - 7), label, fill=color, stroke_width=2,
-                 stroke_fill="black")
+    drawing.text(
+        (point.x + 9, point.y - 7),
+        label,
+        fill=color,
+        font=_ANNOTATION_FONT,
+        stroke_width=2,
+        stroke_fill="black",
+    )
 
 
 def _point(points: np.ndarray, index: int) -> Point:
@@ -89,6 +115,10 @@ def _metric_lines(metrics: FaceMetrics, *, roll_degrees: float) -> list[str]:
             f"{metrics.facial_axis_residual * 100.0:.3f}% IOD "
             f"({metrics.facial_axis_residual_pixels:.3f} px)"
         ),
+        _format_deviation(
+            "lower_face_mean_absolute_offset",
+            metrics.lower_face_mean_absolute_offset,
+        ),
         _format_deviation("eye_midpoint #33/#263", metrics.eye_midpoint),
         _format_deviation("nose_tip #4", metrics.nose_tip),
         _format_deviation("mouth_center #61/#291", metrics.mouth_center),
@@ -101,7 +131,7 @@ def _draw_text_block(
     drawing: ImageDraw.ImageDraw,
     lines: list[str],
 ) -> None:
-    font = ImageFont.load_default()
+    font = _ANNOTATION_FONT
     padding = 8
     line_spacing = 3
     line_boxes = [drawing.textbbox((0, 0), line, font=font) for line in lines]
@@ -171,15 +201,24 @@ def build_overlay(
         outline="#ff9f1c",
         width=4,
     )
+    horizontal_anchor_x = detection.geometry.midline_x
     drawing.line(
         (
-            metrics.crop_center.x,
+            horizontal_anchor_x,
             box.top,
-            metrics.crop_center.x,
+            horizontal_anchor_x,
             box.bottom,
         ),
         fill="#00e5ff",
         width=4,
+    )
+    drawing.text(
+        (horizontal_anchor_x + 9, box.top + 9),
+        "水平锚点（面部中轴）",
+        fill="#00e5ff",
+        font=_ANNOTATION_FONT,
+        stroke_width=2,
+        stroke_fill="black",
     )
 
     midline = metrics.facial_midline
@@ -201,7 +240,7 @@ def build_overlay(
     _draw_marker(
         drawing,
         detection.geometry.eyes_center,
-        "eyelid midpoint anchor",
+        "纵向锚点（眼睑质心）",
         "#ffffff",
     )
     _draw_marker(drawing, _point(points, 4), "nose #4", "#ffea00")
