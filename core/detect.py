@@ -76,19 +76,13 @@ def _absolute_point(landmark, image_width: int, image_height: int) -> Point:
     )
 
 
-def _centroid(
-    landmarks: Sequence,
+def _centroid_from_absolute(
+    points: Sequence[Point],
     indices: Sequence[int],
-    image_width: int,
-    image_height: int,
 ) -> Point:
-    points = [
-        _absolute_point(landmarks[index], image_width, image_height)
-        for index in indices
-    ]
     return Point(
-        x=sum(point.x for point in points) / len(points),
-        y=sum(point.y for point in points) / len(points),
+        x=sum(points[index].x for index in indices) / len(indices),
+        y=sum(points[index].y for index in indices) / len(indices),
     )
 
 
@@ -120,16 +114,28 @@ def _decompose_head_pose(matrix) -> HeadPose:
     )
 
 
-def _candidate_from_landmarks(
-    landmarks: Sequence,
-    image_width: int,
-    image_height: int,
-    *,
-    transformation_matrix=None,
-) -> Optional[_FaceCandidate]:
-    """Convert one 478-point face mesh into absolute crop geometry."""
-    if len(landmarks) < 478:
+def _roll_degrees_from_points(points: np.ndarray) -> float:
+    outer_right = points[33]
+    outer_left = points[263]
+    return _normalize_roll(
+        math.degrees(
+            math.atan2(
+                float(outer_left[1] - outer_right[1]),
+                float(outer_left[0] - outer_right[0]),
+            )
+        )
+    )
+
+
+def geometry_from_landmarks(
+    points: np.ndarray,
+    head_pose: HeadPose,
+) -> Optional[FaceGeometry]:
+    """Build crop geometry from absolute ``(x, y)`` landmark coordinates."""
+    point_array = np.asarray(points, dtype=float)
+    if point_array.shape != (478, 2):
         return None
+
     required_indices = (
         10,
         33,
@@ -139,24 +145,15 @@ def _candidate_from_landmarks(
         *_RIGHT_EYE_LID,
         *_LEFT_EYE_LID,
     )
-    required_values = (
-        coordinate
-        for index in required_indices
-        for coordinate in (landmarks[index].x, landmarks[index].y)
-    )
-    if not all(math.isfinite(float(value)) for value in required_values):
+    if not np.isfinite(point_array[list(required_indices)]).all():
+        return None
+    if not np.isfinite(point_array).all():
         return None
 
     absolute_points = [
-        _absolute_point(landmark, image_width, image_height)
-        for landmark in landmarks
+        Point(x=float(point[0]), y=float(point[1]))
+        for point in point_array
     ]
-    if not all(
-        math.isfinite(coordinate)
-        for point in absolute_points
-        for coordinate in (point.x, point.y)
-    ):
-        return None
     min_x = min(point.x for point in absolute_points)
     max_x = max(point.x for point in absolute_points)
     min_y = min(point.y for point in absolute_points)
@@ -172,32 +169,65 @@ def _candidate_from_landmarks(
         chin.x - forehead.x,
         chin.y - forehead.y,
     )
-    right_eyelid = _centroid(
-        landmarks,
+    right_eyelid = _centroid_from_absolute(
+        absolute_points,
         _RIGHT_EYE_LID,
-        image_width,
-        image_height,
     )
-    left_eyelid = _centroid(
-        landmarks,
+    left_eyelid = _centroid_from_absolute(
+        absolute_points,
         _LEFT_EYE_LID,
-        image_width,
-        image_height,
     )
     eyes_center = Point(
         x=(right_eyelid.x + left_eyelid.x) / 2.0,
         y=(right_eyelid.y + left_eyelid.y) / 2.0,
     )
-    outer_right = absolute_points[33]
-    outer_left = absolute_points[263]
-    roll_degrees = _normalize_roll(
-        math.degrees(
-            math.atan2(
-                outer_left.y - outer_right.y,
-                outer_left.x - outer_right.x,
-            )
-        )
+    roll_degrees = _roll_degrees_from_points(point_array)
+    values = (
+        bbox_width,
+        chin.x,
+        chin.y,
+        forehead.x,
+        forehead.y,
+        eyes_center.x,
+        eyes_center.y,
+        roll_degrees,
+        face_height,
     )
+    if face_height <= 0.0 or not all(math.isfinite(value) for value in values):
+        return None
+
+    return FaceGeometry(
+        bbox_width=bbox_width,
+        chin=chin,
+        forehead=forehead,
+        eyes_center=eyes_center,
+        roll_degrees=roll_degrees,
+        face_height=face_height,
+        head_pose=head_pose,
+    )
+
+
+def _candidate_from_landmarks(
+    landmarks: Sequence,
+    image_width: int,
+    image_height: int,
+    *,
+    transformation_matrix=None,
+) -> Optional[_FaceCandidate]:
+    """Convert one 478-point face mesh into absolute crop geometry."""
+    if len(landmarks) < 478:
+        return None
+    absolute_points = np.asarray(
+        [
+            (point.x, point.y)
+            for point in (
+                _absolute_point(landmark, image_width, image_height)
+                for landmark in landmarks
+            )
+        ],
+        dtype=float,
+    )
+    roll_degrees = _roll_degrees_from_points(absolute_points)
     if transformation_matrix is None:
         head_pose = HeadPose(
             yaw=0.0,
@@ -215,31 +245,16 @@ def _candidate_from_landmarks(
                 roll=roll_degrees,
                 confidence=0.0,
             )
-    values = (
-        bbox_width,
-        chin.x,
-        chin.y,
-        forehead.x,
-        forehead.y,
-        eyes_center.x,
-        eyes_center.y,
-        roll_degrees,
-        face_height,
-    )
-    if face_height <= 0.0 or not all(math.isfinite(value) for value in values):
+    geometry = geometry_from_landmarks(absolute_points, head_pose)
+    if geometry is None:
         return None
+    bbox_height = float(np.max(absolute_points[:, 1])) - float(
+        np.min(absolute_points[:, 1])
+    )
 
     return _FaceCandidate(
-        geometry=FaceGeometry(
-            bbox_width=bbox_width,
-            chin=chin,
-            forehead=forehead,
-            eyes_center=eyes_center,
-            roll_degrees=roll_degrees,
-            face_height=face_height,
-            head_pose=head_pose,
-        ),
-        envelope_area=bbox_width * bbox_height,
+        geometry=geometry,
+        envelope_area=geometry.bbox_width * bbox_height,
     )
 
 
