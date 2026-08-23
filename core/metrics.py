@@ -44,6 +44,10 @@ class FaceMetrics:
     facial_axis_residual: float
     facial_axis_residual_pixels: float
     inter_ocular_distance: float
+    # Outer-corner midpoint (#33/#263), not the 16-point eyelid-contour anchor
+    # stored as FaceGeometry.eyes_center.  The distinction is intentional: the
+    # anchor defines crop_center.x, so measuring it against that center would be
+    # identically zero by construction rather than an independent validation.
     eye_midpoint: HorizontalDeviation
     nose_tip: HorizontalDeviation
     mouth_center: HorizontalDeviation
@@ -119,6 +123,8 @@ def measure(
         angle_degrees=-math.degrees(math.atan(float(slope))),
     )
 
+    # Appendix A's eyeMidpoint uses the outer corners (#33/#263).  It is
+    # deliberately independent from the eyelid-centroid crop anchor.
     eye_midpoint = _midpoint(points, 33, 263)
     mouth_center = _midpoint(points, 61, 291)
     deviation_arguments = (

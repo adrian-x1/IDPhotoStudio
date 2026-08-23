@@ -76,14 +76,19 @@ def _absolute_point(landmark, image_width: int, image_height: int) -> Point:
     )
 
 
-def _centroid_from_absolute(
-    points: Sequence[Point],
-    indices: Sequence[int],
-) -> Point:
-    return Point(
-        x=sum(points[index].x for index in indices) / len(indices),
-        y=sum(points[index].y for index in indices) / len(indices),
-    )
+def eyelid_centers(points: np.ndarray) -> tuple[Point, Point]:
+    """Return the (right, left) 16-point eyelid-contour centroids."""
+    point_array = np.asarray(points, dtype=float)
+    if point_array.shape != (478, 2):
+        raise ValueError("landmarks must have shape (478, 2)")
+
+    def centroid(indices: Sequence[int]) -> Point:
+        return Point(
+            x=sum(float(point_array[index, 0]) for index in indices) / len(indices),
+            y=sum(float(point_array[index, 1]) for index in indices) / len(indices),
+        )
+
+    return centroid(_RIGHT_EYE_LID), centroid(_LEFT_EYE_LID)
 
 
 def _normalize_roll(degrees: float) -> float:
@@ -169,14 +174,7 @@ def geometry_from_landmarks(
         chin.x - forehead.x,
         chin.y - forehead.y,
     )
-    right_eyelid = _centroid_from_absolute(
-        absolute_points,
-        _RIGHT_EYE_LID,
-    )
-    left_eyelid = _centroid_from_absolute(
-        absolute_points,
-        _LEFT_EYE_LID,
-    )
+    right_eyelid, left_eyelid = eyelid_centers(point_array)
     eyes_center = Point(
         x=(right_eyelid.x + left_eyelid.x) / 2.0,
         y=(right_eyelid.y + left_eyelid.y) / 2.0,
