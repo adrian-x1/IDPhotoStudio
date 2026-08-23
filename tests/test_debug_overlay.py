@@ -48,7 +48,13 @@ class DebugOverlayTests(unittest.TestCase):
 
     def test_private_sample_smoke(self) -> None:
         samples_dir = PROJECT_ROOT / "samples"
-        sample_paths = sorted(samples_dir.glob("*.jpg"))
+        sample_paths = sorted(
+            {
+                path
+                for pattern in ("*.jpg", "*.jpeg", "*.png")
+                for path in samples_dir.glob(pattern)
+            }
+        )
         if not sample_paths:
             # These are real photographs kept out of git for privacy; skip when
             # they are absent so a clean checkout such as CI still passes.
