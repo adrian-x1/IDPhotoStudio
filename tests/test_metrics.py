@@ -75,6 +75,54 @@ class FaceMetricsTests(unittest.TestCase):
             deviation.pixels,
         )
 
+    def test_lower_face_mean_absolute_offset_is_zero_on_crop_axis(self) -> None:
+        metrics = measure(self.symmetric_landmarks(), self.BOX, self.HEAD_POSE)
+
+        offset = metrics.lower_face_mean_absolute_offset
+        self.assertAlmostEqual(offset.pixels, 0.0)
+        self.assertAlmostEqual(offset.iod_percent, 0.0)
+        self.assertAlmostEqual(offset.crop_width_percent, 0.0)
+
+    def test_lower_face_mean_absolute_offset_normalizations_match_known_shift(
+        self,
+    ) -> None:
+        points = self.symmetric_landmarks()
+        shift = 20.0
+        points[4, 0] += shift
+        points[61, 0] += shift
+        points[291, 0] += shift
+        points[152, 0] += shift
+
+        metrics = measure(points, self.BOX, self.HEAD_POSE)
+        offset = metrics.lower_face_mean_absolute_offset
+
+        self.assertAlmostEqual(offset.pixels, shift)
+        self.assertAlmostEqual(
+            offset.iod_percent / 100.0 * metrics.inter_ocular_distance,
+            shift,
+        )
+        self.assertAlmostEqual(
+            offset.crop_width_percent / 100.0 * metrics.crop_width,
+            shift,
+        )
+
+    def test_lower_face_mean_absolute_offset_does_not_cancel_opposite_signs(
+        self,
+    ) -> None:
+        points = self.symmetric_landmarks()
+        magnitude = 18.0
+        points[4, 0] -= magnitude
+        points[61, 0] += magnitude
+        points[291, 0] += magnitude
+        points[152, 0] -= magnitude
+
+        metrics = measure(points, self.BOX, self.HEAD_POSE)
+
+        self.assertAlmostEqual(
+            metrics.lower_face_mean_absolute_offset.pixels,
+            magnitude,
+        )
+
     def test_midline_angle_uses_the_same_sign_as_positive_roll(self) -> None:
         angle = 5.0
         rotated = apply_affine(

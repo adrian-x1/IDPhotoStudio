@@ -73,6 +73,9 @@ class FacialMidline:
 
 @dataclass(frozen=True)
 class FaceMetrics:
+    # Diagnostic only, not an acceptance gate.  Once crop_center.x uses the
+    # mean of the same 13 symmetric midpoints, this is their standard deviation
+    # by construction and measures facial asymmetry rather than anchor accuracy.
     facial_axis_residual: float
     facial_axis_residual_pixels: float
     inter_ocular_distance: float
@@ -84,6 +87,9 @@ class FaceMetrics:
     nose_tip: HorizontalDeviation
     mouth_center: HorizontalDeviation
     chin: HorizontalDeviation
+    # Unsigned mean absolute offset of nose tip #4, mouth center (#61/#291),
+    # and chin #152: the lower-face features people actually judge for centering.
+    lower_face_mean_absolute_offset: HorizontalDeviation
     forehead: HorizontalDeviation
     facial_midline: FacialMidline
     head_pose: HeadPose
@@ -103,6 +109,20 @@ def _horizontal_deviation(
     crop_width: float,
 ) -> HorizontalDeviation:
     pixels = float(point_x - center_x)
+    return HorizontalDeviation(
+        pixels=pixels,
+        iod_percent=pixels / inter_ocular_distance * 100.0,
+        crop_width_percent=pixels / crop_width * 100.0,
+    )
+
+
+def _mean_absolute_horizontal_deviation(
+    point_xs: tuple[float, ...],
+    center_x: float,
+    inter_ocular_distance: float,
+    crop_width: float,
+) -> HorizontalDeviation:
+    pixels = float(np.mean([abs(point_x - center_x) for point_x in point_xs]))
     return HorizontalDeviation(
         pixels=pixels,
         iod_percent=pixels / inter_ocular_distance * 100.0,
@@ -182,6 +202,14 @@ def measure(
         ),
         chin=_horizontal_deviation(
             float(points[152, 0]),
+            *deviation_arguments,
+        ),
+        lower_face_mean_absolute_offset=_mean_absolute_horizontal_deviation(
+            (
+                float(points[4, 0]),
+                float(mouth_center[0]),
+                float(points[152, 0]),
+            ),
             *deviation_arguments,
         ),
         forehead=_horizontal_deviation(
