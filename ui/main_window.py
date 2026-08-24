@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core import background
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -77,7 +78,7 @@ from core.layout import (
     compose_sheet,
     solve_layout,
 )
-from core.matting import composite_background
+from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
 from ui.crop_view import CropView
 from ui.matting_worker import MattingWorker
@@ -411,6 +412,9 @@ class MainWindow(QMainWindow):
         self.specs = _load_specs()
         assert CUSTOM_SPEC_LABEL not in self.specs
         self._original_source_image: Image.Image | None = None
+        self._original_backdrop_is_white: bool = False
+        self._cut_lines_user_overridden: bool = False
+        self._applying_auto_cut_lines: bool = False
         self.source_image: Image.Image | None = None
         self.face: FaceGeometry | None = None
         self._face_detection: FaceDetectionResult | None = None
@@ -658,7 +662,7 @@ class MainWindow(QMainWindow):
         parameter_rows.addSpacing(4)
 
         self.cut_lines_check = QCheckBox("裁剪线")
-        self.cut_lines_check.setChecked(True)
+        self.cut_lines_check.setChecked(False)
         self.cut_lines_check.setAccessibleName("显示裁剪线")
         parameter_rows.addWidget(self.cut_lines_check)
         parameter_rows.addStretch(1)
@@ -977,7 +981,7 @@ class MainWindow(QMainWindow):
         )
         self.gap_spin.valueChanged.connect(self._refresh_layout)
         self.margin_spin.valueChanged.connect(self._refresh_layout)
-        self.cut_lines_check.toggled.connect(self._refresh_layout)
+        self.cut_lines_check.toggled.connect(self._on_cut_lines_toggled)
         for radio in (
             self.original_background_radio,
             self.white_background_radio,
@@ -1158,7 +1162,11 @@ class MainWindow(QMainWindow):
                 source = ImageOps.exif_transpose(opened).convert("RGB")
         except (FileNotFoundError, OSError, ValueError) as error:
             self._original_source_image = None
+            self._original_backdrop_is_white = False
+            self._cut_lines_user_overridden = False
+            self._applying_auto_cut_lines = False
             self.source_image = None
+            self._apply_auto_cut_lines()
             self._face_detection = None
             self._photo_rotation_quarters = 0
             self._crop_orientation_landscape = False
@@ -1175,6 +1183,9 @@ class MainWindow(QMainWindow):
 
         self._original_source_image = source
         self.source_image = source
+        self._original_backdrop_is_white = background.is_white_backdrop(source)
+        self._cut_lines_user_overridden = False
+        self._apply_auto_cut_lines()
         self._photo_rotation_quarters = 0
         self._crop_orientation_landscape = False
         self.portrait_crop_radio.setChecked(True)
@@ -1576,8 +1587,30 @@ class MainWindow(QMainWindow):
         if not checked:
             return
         self._update_background_warning()
+        if self.source_image is not None and not self._cut_lines_user_overridden:
+            self._apply_auto_cut_lines()
         if self.cropped_original is not None:
             self._apply_background_selection()
+
+    def _auto_cut_lines_enabled(self) -> bool:
+        selected = self._selected_background()
+        if selected == ORIGINAL_BACKGROUND:
+            return self._original_backdrop_is_white
+        return BACKGROUND_COLORS[selected] == (255, 255, 255)
+
+    def _apply_auto_cut_lines(self) -> None:
+        self._applying_auto_cut_lines = True
+        try:
+            self.cut_lines_check.setChecked(
+                self.source_image is not None and self._auto_cut_lines_enabled()
+            )
+        finally:
+            self._applying_auto_cut_lines = False
+
+    def _on_cut_lines_toggled(self) -> None:
+        if not self._applying_auto_cut_lines:
+            self._cut_lines_user_overridden = True
+        self._refresh_layout()
 
     def _selected_background(self) -> str:
         if self.white_background_radio.isChecked():

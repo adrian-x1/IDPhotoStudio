@@ -256,7 +256,7 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(self.window.original_background_radio.isChecked())
         self.assertEqual(self.window.gap_spin.value(), 1.0)
         self.assertEqual(self.window.margin_spin.value(), 1.0)
-        self.assertTrue(self.window.cut_lines_check.isChecked())
+        self.assertFalse(self.window.cut_lines_check.isChecked())
 
         with patch("ui.matting_worker.extract_foreground") as extract_foreground:
             self.assertTrue(self.load_portrait())
@@ -267,6 +267,85 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.count_label.text(), "共 12 张")
         self.assertEqual(self.window.status_label.text(), "保持原底，未执行抠图")
         extract_foreground.assert_not_called()
+
+    def test_importing_white_and_blue_images_auto_selects_cut_lines(self) -> None:
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            Image.new("RGB", (1000, 1200), "white").save(self.image_path)
+            self.assertTrue(self.window.load_image(self.image_path))
+            self.assertTrue(self.window.cut_lines_check.isChecked())
+
+            Image.new("RGB", (1000, 1200), (67, 142, 219)).save(
+                self.image_path
+            )
+            self.assertTrue(self.window.load_image(self.image_path))
+            self.assertFalse(self.window.cut_lines_check.isChecked())
+
+    def test_rotating_white_image_does_not_change_auto_cut_lines(self) -> None:
+        Image.new("RGB", (1000, 1200), "white").save(self.image_path)
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.assertTrue(self.window.load_image(self.image_path))
+            for _ in range(4):
+                self.window._rotate_photo(1)
+                self.assertTrue(self.window.cut_lines_check.isChecked())
+
+    def test_background_changes_recalculate_unlocked_cut_lines(self) -> None:
+        Image.new("RGB", (1000, 1200), (67, 142, 219)).save(self.image_path)
+        self.assertTrue(self.load_portrait())
+
+        with patch.object(self.window, "_apply_background_selection"):
+            self.window.white_background_radio.setChecked(True)
+            self.assertTrue(self.window.cut_lines_check.isChecked())
+
+            self.window.blue_background_radio.setChecked(True)
+            self.assertFalse(self.window.cut_lines_check.isChecked())
+
+    def test_manual_cut_line_choice_locks_out_background_changes(self) -> None:
+        Image.new("RGB", (1000, 1200), "white").save(self.image_path)
+        self.assertTrue(self.load_portrait())
+        self.window.cut_lines_check.click()
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+        self.assertTrue(self.window._cut_lines_user_overridden)
+
+        with patch.object(self.window, "_apply_background_selection"):
+            self.window.blue_background_radio.setChecked(True)
+            self.window.white_background_radio.setChecked(True)
+
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+
+    def test_importing_new_image_unlocks_auto_cut_lines(self) -> None:
+        Image.new("RGB", (1000, 1200), (67, 142, 219)).save(self.image_path)
+        self.assertTrue(self.load_portrait())
+        with patch.object(self.window, "_apply_background_selection"):
+            self.window.white_background_radio.setChecked(True)
+        self.assertTrue(self.window.cut_lines_check.isChecked())
+
+        self.window.cut_lines_check.click()
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+        self.assertTrue(self.window._cut_lines_user_overridden)
+
+        Image.new("RGB", (1000, 1200), (67, 142, 219)).save(self.image_path)
+        self.assertTrue(self.load_portrait())
+        self.assertTrue(self.window.cut_lines_check.isChecked())
+        self.assertFalse(self.window._cut_lines_user_overridden)
+
+    def test_cut_lines_default_to_off_without_an_imported_image(self) -> None:
+        self.assertIsNone(self.window.source_image)
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+
+    def test_original_background_follows_imported_corner_sample(self) -> None:
+        Image.new("RGB", (1000, 1200), (67, 142, 219)).save(self.image_path)
+        self.assertTrue(self.load_portrait())
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+
+        with patch.object(self.window, "_apply_background_selection"):
+            self.window.white_background_radio.setChecked(True)
+            self.assertTrue(self.window.cut_lines_check.isChecked())
+            self.window.original_background_radio.setChecked(True)
+            self.assertFalse(self.window.cut_lines_check.isChecked())
+
+        Image.new("RGB", (1000, 1200), "white").save(self.image_path)
+        self.assertTrue(self.load_portrait())
+        self.assertTrue(self.window.cut_lines_check.isChecked())
 
     def test_image_suffixes_are_shared_with_the_file_dialog_filter(self) -> None:
         expected = (
@@ -503,7 +582,7 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.count_label.text(), "共 10 张")
 
         previous_pixmap_key = self.window.sheet_preview.pixmap().cacheKey()
-        self.window.cut_lines_check.setChecked(False)
+        self.window.cut_lines_check.setChecked(True)
         self.app.processEvents()
         self.assertNotEqual(
             self.window.sheet_preview.pixmap().cacheKey(),
