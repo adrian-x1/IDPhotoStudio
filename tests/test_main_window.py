@@ -69,7 +69,7 @@ from ui.main_window import (
     MainWindow,
 )
 from ui.printing import PrintOutcome
-from ui.export_dialog import AdvancedExportOptions, SHEET_OBJECT
+from ui.export_dialog import AdvancedExportOptions
 
 
 class MainWindowTests(unittest.TestCase):
@@ -816,6 +816,7 @@ class MainWindowTests(unittest.TestCase):
         actions = (
             self.window.export_photo_jpeg_action,
             self.window.export_photo_png_action,
+            self.window.export_photo_pdf_action,
             self.window.export_sheet_jpeg_action,
             self.window.export_sheet_png_action,
             self.window.export_sheet_pdf_action,
@@ -833,6 +834,7 @@ class MainWindowTests(unittest.TestCase):
             [
                 "35x50mm.jpg",
                 "35x50mm.png",
+                "35x50mm.pdf",
                 "35x50mm_4R.jpg",
                 "35x50mm_4R.png",
                 "35x50mm_4R.pdf",
@@ -2092,22 +2094,23 @@ class MainWindowTests(unittest.TestCase):
                 "单张证件照",
                 "导出 JPEG",
                 "导出 PNG",
+                "导出 PDF",
+                "高级导出…",
                 "6 寸相纸",
                 "导出 JPEG",
                 "导出 PNG",
                 "导出 PDF",
-                "",
-                "高级导出…",
             ],
         )
-        self.assertTrue(menu_actions[-2].isSeparator())
-        for section in (menu_actions[0], menu_actions[3]):
+        for section in (menu_actions[0], menu_actions[5]):
             self.assertFalse(section.isEnabled())
             self.assertFalse(section.isSeparator())
 
         expected_actions = [
             self.window.export_photo_jpeg_action,
             self.window.export_photo_png_action,
+            self.window.export_photo_pdf_action,
+            self.window.advanced_export_action,
             self.window.export_sheet_jpeg_action,
             self.window.export_sheet_png_action,
             self.window.export_sheet_pdf_action,
@@ -2120,7 +2123,15 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(triggerable_actions, expected_actions)
         self.assertEqual(
             [action.text() for action in triggerable_actions],
-            ["导出 JPEG", "导出 PNG", "导出 JPEG", "导出 PNG", "导出 PDF"],
+            [
+                "导出 JPEG",
+                "导出 PNG",
+                "导出 PDF",
+                "高级导出…",
+                "导出 JPEG",
+                "导出 PNG",
+                "导出 PDF",
+            ],
         )
 
     @FONT_SENSITIVE
@@ -2173,6 +2184,7 @@ class MainWindowTests(unittest.TestCase):
         photo_actions = (
             self.window.export_photo_jpeg_action,
             self.window.export_photo_png_action,
+            self.window.export_photo_pdf_action,
         )
         sheet_actions = (
             self.window.export_sheet_jpeg_action,
@@ -2203,18 +2215,15 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(self.window.advanced_export_action.isEnabled())
         self.assertFalse(self.window.print_button.isEnabled())
 
-    def test_advanced_export_applies_sheet_jpeg_options_without_changing_main_cut_lines(self) -> None:
+    def test_advanced_export_applies_single_photo_pdf_options(self) -> None:
         self.assertTrue(self.load_portrait())
-        original_cut_lines = self.window.cut_lines_check.isChecked()
-        source = Image.new("RGB", (1205, 1795), "white")
-        prepared = Image.new("RGB", (803, 1197), "white")
-        destination = str(Path(self.temp_dir.name) / "一寸_4R.jpg")
+        source = Image.new("RGB", (295, 413), "white")
+        prepared = Image.new("RGB", (197, 276), "white")
+        destination = str(Path(self.temp_dir.name) / "一寸.pdf")
         options = AdvancedExportOptions(
-            object_kind=SHEET_OBJECT,
-            format="JPG",
-            quality=82,
+            format="PDF",
+            quality=20,
             dpi=200,
-            draw_cut_lines=not original_cut_lines,
         )
 
         with (
@@ -2227,43 +2236,40 @@ class MainWindowTests(unittest.TestCase):
                 "ui.main_window.resample_to_dpi",
                 return_value=prepared,
             ) as resample,
-            patch("ui.main_window.export_jpeg") as export_jpeg,
+            patch("ui.main_window.export_pdf") as export_pdf,
         ):
             dialog = dialog_class.return_value
             dialog.exec.return_value = QDialog.DialogCode.Accepted
             dialog.options.return_value = options
-            dialog.selected_image_and_size.return_value = (source, (102, 152))
+            dialog.selected_image_and_size.return_value = (source, (25, 35))
             self.window.advanced_export_action.trigger()
 
         dialog_kwargs = dialog_class.call_args.kwargs
-        self.assertEqual(set(dialog_kwargs["sheet_images"]), {False, True})
-        self.assertEqual(dialog_kwargs["sheet_size_mm"], (102, 152))
-        self.assertEqual(
-            dialog_kwargs["cut_lines_checked"],
-            original_cut_lines,
-        )
+        self.assertEqual(dialog_kwargs["photo_size_mm"], (25, 35))
+        self.assertNotIn("sheet_images", dialog_kwargs)
+        self.assertNotIn("sheet_size_mm", dialog_kwargs)
+        self.assertNotIn("cut_lines_checked", dialog_kwargs)
         self.assertIs(dialog_kwargs["parent"], self.window)
         save_dialog.assert_called_once_with(
             self.window,
-            "高级导出相纸 JPG",
-            "一寸_4R.jpg",
-            JPEG_FILE_FILTER,
+            "高级导出单张 PDF",
+            "一寸.pdf",
+            PDF_FILE_FILTER,
         )
-        resample.assert_called_once_with(source, 102, 152, 200)
-        export_jpeg.assert_called_once_with(
+        resample.assert_called_once_with(source, 25, 35, 200)
+        export_pdf.assert_called_once_with(
             prepared,
             destination,
-            quality=82,
+            quality=20,
             dpi=200,
         )
         self.assertEqual(
-            self.window.cut_lines_check.isChecked(),
-            original_cut_lines,
-        )
-        self.assertEqual(
             self.window.status_label.text(),
-            f"相纸 JPG 已导出：{destination}",
+            f"单张 PDF 已导出：{destination}",
         )
+
+    def test_advanced_export_has_no_sheet_composition_helper(self) -> None:
+        self.assertFalse(hasattr(self.window, "_compose_sheet_for_export"))
 
     def test_cancelled_advanced_export_does_not_choose_or_write_a_file(self) -> None:
         self.assertTrue(self.load_portrait())
@@ -2283,6 +2289,42 @@ class MainWindowTests(unittest.TestCase):
         resample.assert_not_called()
         export_jpeg.assert_not_called()
 
+    def test_photo_pdf_export_uses_rendered_single_photo(self) -> None:
+        self.assertTrue(self.load_portrait())
+        destination = str(Path(self.temp_dir.name) / "一寸.pdf")
+        rendered_photo = Image.new("RGB", (295, 413), "white")
+        target = self.window._current_target_size()
+
+        with (
+            patch(
+                "ui.main_window.QFileDialog.getSaveFileName",
+                return_value=(destination, ""),
+            ) as save_dialog,
+            patch(
+                "ui.main_window.render_photo",
+                return_value=rendered_photo,
+            ) as render_photo,
+            patch("ui.main_window.export_pdf") as export_pdf,
+        ):
+            self.window.export_photo_pdf_action.trigger()
+
+        save_dialog.assert_called_once_with(
+            self.window,
+            "导出单张 PDF",
+            "一寸.pdf",
+            PDF_FILE_FILTER,
+        )
+        render_photo.assert_called_once_with(
+            self.window.finished_photo,
+            target.width_mm,
+            target.height_mm,
+        )
+        export_pdf.assert_called_once_with(rendered_photo, destination)
+        self.assertEqual(
+            self.window.status_label.text(),
+            f"单张 PDF 已导出：{destination}",
+        )
+
     def test_export_actions_use_expected_names_filters_and_image_sources(self) -> None:
         self.assertTrue(self.load_portrait())
         paths = [
@@ -2290,6 +2332,7 @@ class MainWindowTests(unittest.TestCase):
             for name in (
                 "一寸.jpg",
                 "一寸.png",
+                "一寸.pdf",
                 "一寸_4R.jpg",
                 "一寸_4R.png",
                 "一寸_4R.pdf",
@@ -2300,6 +2343,7 @@ class MainWindowTests(unittest.TestCase):
         actions = (
             self.window.export_photo_jpeg_action,
             self.window.export_photo_png_action,
+            self.window.export_photo_pdf_action,
             self.window.export_sheet_jpeg_action,
             self.window.export_sheet_png_action,
             self.window.export_sheet_pdf_action,
@@ -2323,11 +2367,25 @@ class MainWindowTests(unittest.TestCase):
 
         self.assertEqual(
             [dialog_call.args[2] for dialog_call in save_dialog.call_args_list],
-            ["一寸.jpg", "一寸.png", "一寸_4R.jpg", "一寸_4R.png", "一寸_4R.pdf"],
+            [
+                "一寸.jpg",
+                "一寸.png",
+                "一寸.pdf",
+                "一寸_4R.jpg",
+                "一寸_4R.png",
+                "一寸_4R.pdf",
+            ],
         )
         self.assertEqual(
             [dialog_call.args[3] for dialog_call in save_dialog.call_args_list],
-            [JPEG_FILE_FILTER, PNG_FILE_FILTER, JPEG_FILE_FILTER, PNG_FILE_FILTER, PDF_FILE_FILTER],
+            [
+                JPEG_FILE_FILTER,
+                PNG_FILE_FILTER,
+                PDF_FILE_FILTER,
+                JPEG_FILE_FILTER,
+                PNG_FILE_FILTER,
+                PDF_FILE_FILTER,
+            ],
         )
         expected_render_call = call(
             self.window.finished_photo,
@@ -2336,24 +2394,28 @@ class MainWindowTests(unittest.TestCase):
         )
         self.assertEqual(
             render_photo.call_args_list,
-            [expected_render_call, expected_render_call],
+            [expected_render_call, expected_render_call, expected_render_call],
         )
         self.assertEqual(
             export_jpeg.call_args_list,
-            [call(rendered_photo, paths[0]), call(self.window.sheet_image, paths[2])],
+            [call(rendered_photo, paths[0]), call(self.window.sheet_image, paths[3])],
         )
         self.assertEqual(
             export_png.call_args_list,
-            [call(rendered_photo, paths[1]), call(self.window.sheet_image, paths[3])],
+            [call(rendered_photo, paths[1]), call(self.window.sheet_image, paths[4])],
         )
-        export_pdf.assert_called_once_with(self.window.sheet_image, paths[4])
-        self.assertEqual(self.window.status_label.text(), f"相纸 PDF 已导出：{paths[4]}")
+        self.assertEqual(
+            export_pdf.call_args_list,
+            [call(rendered_photo, paths[2]), call(self.window.sheet_image, paths[5])],
+        )
+        self.assertEqual(self.window.status_label.text(), f"相纸 PDF 已导出：{paths[5]}")
 
     def test_cancelled_export_actions_do_not_render_or_write(self) -> None:
         self.assertTrue(self.load_portrait())
         actions = (
             self.window.export_photo_jpeg_action,
             self.window.export_photo_png_action,
+            self.window.export_photo_pdf_action,
             self.window.export_sheet_jpeg_action,
             self.window.export_sheet_png_action,
             self.window.export_sheet_pdf_action,
@@ -2382,6 +2444,7 @@ class MainWindowTests(unittest.TestCase):
         cases = (
             (self.window.export_photo_jpeg_action, "export_jpeg", PermissionError("photo jpg")),
             (self.window.export_photo_png_action, "export_png", IOError("photo png")),
+            (self.window.export_photo_pdf_action, "export_pdf", IOError("photo pdf")),
             (self.window.export_sheet_jpeg_action, "export_jpeg", IOError("sheet jpg")),
             (self.window.export_sheet_png_action, "export_png", PermissionError("sheet png")),
             (self.window.export_sheet_pdf_action, "export_pdf", IOError("sheet pdf")),

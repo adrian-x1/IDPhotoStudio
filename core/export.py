@@ -64,12 +64,18 @@ def export_pdf(
     sheet_image: Image.Image,
     path: ExportDestination,
     *,
+    quality: int = 95,
     dpi: int = OUTPUT_DPI,
 ) -> None:
-    """Save a PDF whose physical page follows its pixel size and DPI."""
+    """Save a PDF whose physical page follows its pixel size and DPI.
+
+    Pillow stores RGB PDF images as DCTDecode JPEG streams, so ``quality``
+    controls their compression just as it does for JPEG export.
+    """
     sheet_image.convert("RGB").save(
         path,
         format="PDF",
+        quality=quality,
         resolution=dpi,
     )
 

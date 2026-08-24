@@ -88,10 +88,7 @@ from core.layout import (
 from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
 from ui.crop_view import CropView
-from ui.export_dialog import (
-    PHOTO_OBJECT,
-    AdvancedExportDialog,
-)
+from ui.export_dialog import AdvancedExportDialog
 from ui.matting_worker import MattingWorker
 from ui.printing import PrintOutcome, print_sheet
 from ui.theme import COLORS, CONTROL_ICON_PATHS, apply_theme
@@ -525,6 +522,8 @@ class MainWindow(QMainWindow):
         self.export_menu.addAction(photo_section)
         self.export_photo_jpeg_action = self.export_menu.addAction("导出 JPEG")
         self.export_photo_png_action = self.export_menu.addAction("导出 PNG")
+        self.export_photo_pdf_action = self.export_menu.addAction("导出 PDF")
+        self.advanced_export_action = self.export_menu.addAction("高级导出…")
         sheet_section = QAction("6 寸相纸", self.export_menu)
         sheet_section.setEnabled(False)
         sheet_section.setSeparator(False)
@@ -532,8 +531,6 @@ class MainWindow(QMainWindow):
         self.export_sheet_jpeg_action = self.export_menu.addAction("导出 JPEG")
         self.export_sheet_png_action = self.export_menu.addAction("导出 PNG")
         self.export_sheet_pdf_action = self.export_menu.addAction("导出 PDF")
-        self.export_menu.addSeparator()
-        self.advanced_export_action = self.export_menu.addAction("高级导出…")
         self.export_button.setMenu(self.export_menu)
 
         self.export_button_container: QWidget = self.export_button
@@ -960,6 +957,9 @@ class MainWindow(QMainWindow):
         self.export_photo_png_action.triggered.connect(
             self._choose_photo_png_destination
         )
+        self.export_photo_pdf_action.triggered.connect(
+            self._choose_photo_pdf_destination
+        )
         self.export_sheet_jpeg_action.triggered.connect(
             self._choose_sheet_jpeg_destination
         )
@@ -1066,6 +1066,31 @@ class MainWindow(QMainWindow):
             return
         self.status_label.setText(f"单张 PNG 已导出：{path}")
 
+    def _choose_photo_pdf_destination(self) -> None:
+        if self.finished_photo is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出单张 PDF",
+            f"{self._export_basename()}.pdf",
+            PDF_FILE_FILTER,
+        )
+        if not path:
+            return
+        target = self._current_target_size()
+        assert target is not None
+        photo = render_photo(
+            self.finished_photo,
+            target.width_mm,
+            target.height_mm,
+        )
+        try:
+            export_pdf(photo, path)
+        except (IOError, PermissionError) as error:
+            self.status_label.setText(f"导出单张 PDF 失败：{error}")
+            return
+        self.status_label.setText(f"单张 PDF 已导出：{path}")
+
     def _choose_sheet_jpeg_destination(self) -> None:
         if self.sheet_image is None:
             return
@@ -1136,27 +1161,9 @@ class MainWindow(QMainWindow):
             target.height_mm,
         )
 
-        sheet_images: dict[bool, Image.Image] = {}
-        sheet_size_mm: tuple[float, float] | None = None
-        if self.sheet_image is not None and self.sheet_layout is not None:
-            self._ensure_full_quality_layout()
-            current_cut_lines = self.cut_lines_check.isChecked()
-            assert self.sheet_image is not None
-            sheet_images[current_cut_lines] = self.sheet_image
-            sheet_images[not current_cut_lines] = self._compose_sheet_for_export(
-                draw_cut_lines=not current_cut_lines
-            )
-            sheet_size_mm = (
-                self.sheet_layout.paper_width_mm,
-                self.sheet_layout.paper_height_mm,
-            )
-
         dialog = AdvancedExportDialog(
             photo_image=photo_image,
             photo_size_mm=(target.width_mm, target.height_mm),
-            sheet_images=sheet_images,
-            sheet_size_mm=sheet_size_mm,
-            cut_lines_checked=self.cut_lines_check.isChecked(),
             parent=self,
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1169,12 +1176,10 @@ class MainWindow(QMainWindow):
             "PNG": ("png", PNG_FILE_FILTER),
             "PDF": ("pdf", PDF_FILE_FILTER),
         }[options.format]
-        object_name = "单张" if options.object_kind == PHOTO_OBJECT else "相纸"
-        suffix = "" if options.object_kind == PHOTO_OBJECT else "_4R"
         path, _ = QFileDialog.getSaveFileName(
             self,
-            f"高级导出{object_name} {options.format}",
-            f"{self._export_basename()}{suffix}.{extension}",
+            f"高级导出单张 {options.format}",
+            f"{self._export_basename()}.{extension}",
             file_filter,
         )
         if not path:
@@ -1197,33 +1202,16 @@ class MainWindow(QMainWindow):
             elif options.format == "PNG":
                 export_png(prepared, path, dpi=options.dpi)
             else:
-                export_pdf(prepared, path, dpi=options.dpi)
+                export_pdf(
+                    prepared,
+                    path,
+                    quality=options.quality,
+                    dpi=options.dpi,
+                )
         except (IOError, MemoryError, PermissionError) as error:
             self.status_label.setText(f"高级导出失败：{error}")
             return
-        self.status_label.setText(
-            f"{object_name} {options.format} 已导出：{path}"
-        )
-
-    def _compose_sheet_for_export(self, *, draw_cut_lines: bool) -> Image.Image:
-        if self.finished_photo is None or self.sheet_layout is None:
-            raise RuntimeError("sheet export is unavailable")
-        size = self._spec_size_mm()
-        if size is None:
-            raise RuntimeError("sheet export size is unavailable")
-        width_mm, height_mm = size
-        layout_photo = self.finished_photo
-        if self._crop_orientation_landscape and not self._is_custom_spec():
-            layout_photo = layout_photo.transpose(Image.Transpose.ROTATE_270)
-        return compose_sheet(
-            layout_photo,
-            width_mm,
-            height_mm,
-            self.sheet_layout,
-            gap=self.gap_spin.value(),
-            draw_cut_lines=draw_cut_lines,
-            resample=Image.Resampling.LANCZOS,
-        )
+        self.status_label.setText(f"单张 {options.format} 已导出：{path}")
 
     def _export_basename(self) -> str:
         size = self._spec_size_mm()
@@ -1956,6 +1944,7 @@ class MainWindow(QMainWindow):
         sheet_enabled = self.sheet_image is not None
         self.export_photo_jpeg_action.setEnabled(photo_enabled)
         self.export_photo_png_action.setEnabled(photo_enabled)
+        self.export_photo_pdf_action.setEnabled(photo_enabled)
         self.export_sheet_jpeg_action.setEnabled(sheet_enabled)
         self.export_sheet_png_action.setEnabled(sheet_enabled)
         self.export_sheet_pdf_action.setEnabled(sheet_enabled)

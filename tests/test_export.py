@@ -115,6 +115,28 @@ class ExportTests(unittest.TestCase):
         for actual, target in zip(media_box, expected, strict=True):
             self.assertAlmostEqual(actual, target, delta=1.0)
 
+    def test_export_pdf_quality_changes_dctdecode_file_size(self) -> None:
+        image = Image.effect_noise((413, 295), 80).convert("RGB")
+
+        with TemporaryDirectory() as temp_dir:
+            low_path = Path(temp_dir) / "quality-20.pdf"
+            high_path = Path(temp_dir) / "quality-95.pdf"
+            export_pdf(image, low_path, quality=20)
+            export_pdf(image, high_path, quality=95)
+
+            self.assertLess(low_path.stat().st_size, high_path.stat().st_size)
+
+    def test_single_photo_pdf_media_box_matches_25_by_35_mm(self) -> None:
+        image = Image.new("RGB", (295, 413), "white")
+
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "一寸.pdf"
+            export_pdf(image, path)
+            _, _, width, height = _media_box(path)
+
+        self.assertAlmostEqual(width, 25 / 25.4 * 72, delta=0.2)
+        self.assertAlmostEqual(height, 35 / 25.4 * 72, delta=0.2)
+
     def test_three_inch_landscape_pdf_is_wider_than_tall(self) -> None:
         layout = solve_layout(55, 84)
         self.assertGreater(layout.paper_width_mm, layout.paper_height_mm)
