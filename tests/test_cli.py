@@ -79,11 +79,19 @@ class CommandLinePipelineTests(unittest.TestCase):
         with patch("idphoto_cli.build_sheet", return_value=Path("sheet.png")) as build:
             self.assertEqual(
                 idphoto_cli.main(
-                    ["portrait.jpg", "一寸", "蓝", "--no-cut-lines"]
+                    [
+                        "portrait.jpg",
+                        "一寸",
+                        "蓝",
+                        "--no-cut-lines",
+                        "--dpi",
+                        "200",
+                    ]
                 ),
                 0,
             )
             self.assertFalse(build.call_args.kwargs["draw_cut_lines"])
+            self.assertEqual(build.call_args.kwargs["dpi"], 200)
             self.assertNotIn("auto_align", build.call_args.kwargs)
 
     def test_pose_warnings_match_all_pose_rules(self) -> None:

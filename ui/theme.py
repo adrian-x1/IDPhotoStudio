@@ -93,6 +93,25 @@ QFrame#outputSeparator {{
     color: {COLORS["border"]};
 }}
 
+QLabel#dialogTitle {{
+    color: {COLORS["text"]};
+    font-size: 18px;
+    font-weight: 600;
+}}
+
+QLabel#dialogNote {{
+    color: {COLORS["muted_text"]};
+    background: {COLORS["surface"]};
+    border: 1px solid {COLORS["border"]};
+    border-radius: 8px;
+    padding: 9px 11px;
+}}
+
+QLabel#estimateValue,
+QLabel#numericValue {{
+    color: {COLORS["text"]};
+}}
+
 /* Avenir Next is the macOS face; Segoe UI takes over on Windows, and the rest
    are fallbacks so the wordmark keeps its proportions wherever it lands.  The
    weight here covers "ID Photo"; the lighter "Studio" is set on its own span
@@ -565,6 +584,30 @@ QCheckBox::indicator:checked {{
     image: url({_icon_url("checkmark")});
     background: {COLORS["primary"]};
     border-color: {COLORS["primary"]};
+}}
+
+QSlider::groove:horizontal {{
+    height: 4px;
+    background: {COLORS["border"]};
+    border-radius: 2px;
+}}
+
+QSlider::sub-page:horizontal {{
+    background: {COLORS["primary"]};
+    border-radius: 2px;
+}}
+
+QSlider::handle:horizontal {{
+    width: 16px;
+    margin: -6px 0;
+    background: {COLORS["text"]};
+    border: 1px solid {COLORS["border"]};
+    border-radius: 8px;
+}}
+
+QSlider::handle:horizontal:hover,
+QSlider::handle:horizontal:focus {{
+    border-color: {COLORS["focus"]};
 }}
 
 QProgressBar {{

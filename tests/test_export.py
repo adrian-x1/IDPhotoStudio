@@ -3,10 +3,18 @@ import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import call, patch
 
 from PIL import Image, JpegImagePlugin
 
-from core.export import export_jpeg, export_pdf, export_png, render_photo
+from core.export import (
+    estimate_export_bytes,
+    export_jpeg,
+    export_pdf,
+    export_png,
+    render_photo,
+    resample_to_dpi,
+)
 from core.layout import compose_sheet, solve_layout
 from core.units import mm_to_px
 
@@ -49,6 +57,20 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(exported.format, "JPEG")
                 self.assertEqual(exported.mode, "RGB")
                 self.assertEqual(exported.info["dpi"], (300, 300))
+                self.assertEqual(JpegImagePlugin.get_sampling(exported), 0)
+
+    def test_export_jpeg_accepts_quality_and_dpi_without_changing_444(self) -> None:
+        image = Image.effect_noise((400, 400), 80).convert("RGB")
+
+        with TemporaryDirectory() as temp_dir:
+            low_path = Path(temp_dir) / "low.jpg"
+            high_path = Path(temp_dir) / "high.jpg"
+            export_jpeg(image, low_path, quality=60, dpi=200)
+            export_jpeg(image, high_path, quality=100, dpi=600)
+
+            self.assertLess(low_path.stat().st_size, high_path.stat().st_size)
+            with Image.open(low_path) as exported:
+                self.assertEqual(exported.info["dpi"], (200, 200))
                 self.assertEqual(JpegImagePlugin.get_sampling(exported), 0)
 
     def test_render_photo_returns_exact_one_and_two_inch_pixels(self) -> None:
@@ -105,6 +127,61 @@ class ExportTests(unittest.TestCase):
             _, _, width, height = _media_box(path)
 
         self.assertGreater(width, height)
+
+    def test_resample_to_dpi_preserves_mm_and_changes_pixel_dimensions(self) -> None:
+        image = Image.new("RGB", (1205, 1795), "white")
+
+        self.assertEqual(resample_to_dpi(image, 102, 152, 150).size, (602, 898))
+        self.assertEqual(resample_to_dpi(image, 102, 152, 600).size, (2409, 3591))
+
+        same_size = Image.effect_noise((1205, 1795), 40)
+        copied = resample_to_dpi(same_size, 102, 152, 300)
+        self.assertIsNot(copied, same_size)
+        self.assertEqual(copied.tobytes(), same_size.tobytes())
+
+    def test_resample_to_dpi_uses_the_shared_mm_conversion(self) -> None:
+        image = Image.new("RGB", (10, 10), "white")
+
+        with patch("core.export.mm_to_px", side_effect=(123, 456)) as convert:
+            resized = resample_to_dpi(image, 25, 35, 200)
+
+        self.assertEqual(convert.call_args_list, [call(25, 200), call(35, 200)])
+        self.assertEqual(resized.size, (123, 456))
+
+    def test_png_and_pdf_accept_explicit_dpi_metadata(self) -> None:
+        image = Image.new("RGB", (602, 898), "white")
+
+        with TemporaryDirectory() as temp_dir:
+            png_path = Path(temp_dir) / "sheet.png"
+            pdf_path = Path(temp_dir) / "sheet.pdf"
+            export_png(image, png_path, dpi=150)
+            export_pdf(image, pdf_path, dpi=150)
+
+            with Image.open(png_path) as exported:
+                self.assertAlmostEqual(exported.info["dpi"][0], 150, delta=0.02)
+            _, _, width, height = _media_box(pdf_path)
+            self.assertAlmostEqual(width, 102 / 25.4 * 72, delta=1.0)
+            self.assertAlmostEqual(height, 152 / 25.4 * 72, delta=1.0)
+
+    def test_estimate_export_bytes_matches_actual_in_memory_encoding(self) -> None:
+        image = Image.effect_noise((240, 320), 40).convert("RGB")
+
+        jpeg_size = estimate_export_bytes(image, "JPG", quality=75, dpi=200)
+        png_size = estimate_export_bytes(image, "PNG", dpi=300)
+        pdf_size = estimate_export_bytes(image, "PDF", dpi=600)
+
+        self.assertGreater(jpeg_size, 0)
+        self.assertGreater(png_size, 0)
+        self.assertGreater(pdf_size, 0)
+        self.assertNotEqual(jpeg_size, png_size)
+
+    def test_estimate_export_bytes_rejects_unknown_format_and_options(self) -> None:
+        image = Image.new("RGB", (10, 10), "white")
+
+        with self.assertRaisesRegex(ValueError, "unsupported export format"):
+            estimate_export_bytes(image, "WEBP")
+        with self.assertRaisesRegex(TypeError, "unsupported export options"):
+            estimate_export_bytes(image, "PNG", compression=5)
 
 
 if __name__ == "__main__":

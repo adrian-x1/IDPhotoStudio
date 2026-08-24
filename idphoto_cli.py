@@ -10,6 +10,7 @@ from PIL import Image, ImageOps
 
 from core.crop import TargetSize, calculate_crop_box, integer_crop_bounds
 from core.detect import detect_face
+from core.export import export_png, resample_to_dpi
 from core.layout import compose_sheet, solve_layout
 from core.matting import BACKGROUND_COLORS, replace_background
 from core.metrics import pose_warnings
@@ -34,8 +35,9 @@ def build_sheet(
     background: str,
     output_dir: str | Path = "out",
     draw_cut_lines: bool = True,
+    dpi: int = DPI,
 ) -> Path:
-    """Run detection, crop, matting, and layout, then save one 300 DPI PNG."""
+    """Run detection, crop, matting, layout, and DPI-aware PNG export."""
     specs = _load_specs()
     if spec_name not in specs:
         raise ValueError(f"unknown photo specification: {spec_name}")
@@ -89,7 +91,13 @@ def build_sheet(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{input_path.stem}_{spec_name}_{background}底.png"
-    sheet.save(output_path, format="PNG", dpi=(DPI, DPI))
+    export_sheet = resample_to_dpi(
+        sheet,
+        layout.paper_width_mm,
+        layout.paper_height_mm,
+        dpi,
+    )
+    export_png(export_sheet, output_path, dpi=dpi)
     return output_path
 
 
@@ -101,6 +109,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("background", choices=tuple(BACKGROUND_COLORS), help="底色")
     parser.add_argument("--output-dir", default="out", help="输出目录，默认 out/")
     parser.add_argument("--no-cut-lines", action="store_true", help="关闭裁剪参考线")
+    parser.add_argument(
+        "--dpi",
+        type=int,
+        choices=(150, 200, 300, 600),
+        default=DPI,
+        help="导出 DPI，默认 300；600 只放大像素，不增加细节",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -110,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             args.background,
             output_dir=args.output_dir,
             draw_cut_lines=not args.no_cut_lines,
+            dpi=args.dpi,
         )
     except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"错误：{error}\n")

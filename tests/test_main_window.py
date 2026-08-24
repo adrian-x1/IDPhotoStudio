@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QToolButton,
+    QDialog,
 )
 
 from core.crop import (
@@ -68,6 +69,7 @@ from ui.main_window import (
     MainWindow,
 )
 from ui.printing import PrintOutcome
+from ui.export_dialog import AdvancedExportOptions, SHEET_OBJECT
 
 
 class MainWindowTests(unittest.TestCase):
@@ -2094,8 +2096,11 @@ class MainWindowTests(unittest.TestCase):
                 "导出 JPEG",
                 "导出 PNG",
                 "导出 PDF",
+                "",
+                "高级导出…",
             ],
         )
+        self.assertTrue(menu_actions[-2].isSeparator())
         for section in (menu_actions[0], menu_actions[3]):
             self.assertFalse(section.isEnabled())
             self.assertFalse(section.isSeparator())
@@ -2177,12 +2182,14 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(all(not action.isEnabled() for action in photo_actions))
         self.assertTrue(all(not action.isEnabled() for action in sheet_actions))
         self.assertFalse(self.window.export_button.isEnabled())
+        self.assertFalse(self.window.advanced_export_action.isEnabled())
         self.assertFalse(self.window.print_button.isEnabled())
 
         self.assertTrue(self.load_portrait())
         self.assertTrue(all(action.isEnabled() for action in photo_actions))
         self.assertTrue(all(action.isEnabled() for action in sheet_actions))
         self.assertTrue(self.window.export_button.isEnabled())
+        self.assertTrue(self.window.advanced_export_action.isEnabled())
         self.assertTrue(self.window.print_button.isEnabled())
 
         self.window.margin_spin.setMaximum(100)
@@ -2193,7 +2200,88 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(all(action.isEnabled() for action in photo_actions))
         self.assertTrue(all(not action.isEnabled() for action in sheet_actions))
         self.assertTrue(self.window.export_button.isEnabled())
+        self.assertTrue(self.window.advanced_export_action.isEnabled())
         self.assertFalse(self.window.print_button.isEnabled())
+
+    def test_advanced_export_applies_sheet_jpeg_options_without_changing_main_cut_lines(self) -> None:
+        self.assertTrue(self.load_portrait())
+        original_cut_lines = self.window.cut_lines_check.isChecked()
+        source = Image.new("RGB", (1205, 1795), "white")
+        prepared = Image.new("RGB", (803, 1197), "white")
+        destination = str(Path(self.temp_dir.name) / "一寸_4R.jpg")
+        options = AdvancedExportOptions(
+            object_kind=SHEET_OBJECT,
+            format="JPG",
+            quality=82,
+            dpi=200,
+            draw_cut_lines=not original_cut_lines,
+        )
+
+        with (
+            patch("ui.main_window.AdvancedExportDialog") as dialog_class,
+            patch(
+                "ui.main_window.QFileDialog.getSaveFileName",
+                return_value=(destination, ""),
+            ) as save_dialog,
+            patch(
+                "ui.main_window.resample_to_dpi",
+                return_value=prepared,
+            ) as resample,
+            patch("ui.main_window.export_jpeg") as export_jpeg,
+        ):
+            dialog = dialog_class.return_value
+            dialog.exec.return_value = QDialog.DialogCode.Accepted
+            dialog.options.return_value = options
+            dialog.selected_image_and_size.return_value = (source, (102, 152))
+            self.window.advanced_export_action.trigger()
+
+        dialog_kwargs = dialog_class.call_args.kwargs
+        self.assertEqual(set(dialog_kwargs["sheet_images"]), {False, True})
+        self.assertEqual(dialog_kwargs["sheet_size_mm"], (102, 152))
+        self.assertEqual(
+            dialog_kwargs["cut_lines_checked"],
+            original_cut_lines,
+        )
+        self.assertIs(dialog_kwargs["parent"], self.window)
+        save_dialog.assert_called_once_with(
+            self.window,
+            "高级导出相纸 JPG",
+            "一寸_4R.jpg",
+            JPEG_FILE_FILTER,
+        )
+        resample.assert_called_once_with(source, 102, 152, 200)
+        export_jpeg.assert_called_once_with(
+            prepared,
+            destination,
+            quality=82,
+            dpi=200,
+        )
+        self.assertEqual(
+            self.window.cut_lines_check.isChecked(),
+            original_cut_lines,
+        )
+        self.assertEqual(
+            self.window.status_label.text(),
+            f"相纸 JPG 已导出：{destination}",
+        )
+
+    def test_cancelled_advanced_export_does_not_choose_or_write_a_file(self) -> None:
+        self.assertTrue(self.load_portrait())
+
+        with (
+            patch("ui.main_window.AdvancedExportDialog") as dialog_class,
+            patch("ui.main_window.QFileDialog.getSaveFileName") as save_dialog,
+            patch("ui.main_window.resample_to_dpi") as resample,
+            patch("ui.main_window.export_jpeg") as export_jpeg,
+        ):
+            dialog_class.return_value.exec.return_value = (
+                QDialog.DialogCode.Rejected
+            )
+            self.window.advanced_export_action.trigger()
+
+        save_dialog.assert_not_called()
+        resample.assert_not_called()
+        export_jpeg.assert_not_called()
 
     def test_export_actions_use_expected_names_filters_and_image_sources(self) -> None:
         self.assertTrue(self.load_portrait())
