@@ -34,21 +34,35 @@ class AdvancedExportDialogTests(unittest.TestCase):
         self.assertEqual(options.format, "JPG")
         self.assertEqual(options.quality, 95)
         self.assertEqual(options.dpi, 300)
-        self.assertTrue(self.dialog.quality_slider.isEnabled())
+        self.assertEqual(self.dialog.quality_stack.currentIndex(), 0)
         self.assertIn("600 DPI 只是放大", self.dialog.dpi_note.text())
 
-    def test_quality_is_enabled_for_jpg_and_pdf_but_disabled_for_png(self) -> None:
-        for fmt, expected in (("JPG", True), ("PNG", False), ("PDF", True)):
+    def test_quality_page_follows_format_without_changing_height(self) -> None:
+        sequence = ("JPG", "PNG", "PDF", "PNG", "JPG")
+        heights = []
+        for fmt in sequence:
             with self.subTest(format=fmt):
                 self.dialog.format_combo.setCurrentText(fmt)
+                expected_page = 1 if fmt == "PNG" else 0
                 self.assertEqual(
-                    self.dialog.quality_slider.isEnabled(),
-                    expected,
+                    self.dialog.quality_stack.currentIndex(),
+                    expected_page,
                 )
-                self.assertEqual(
-                    self.dialog.quality_value_label.isEnabled(),
-                    expected,
-                )
+                if fmt == "PNG":
+                    self.assertIn("无损", self.dialog.png_quality_note.text())
+                heights.append(self.dialog.sizeHint().height())
+
+        self.assertEqual(len(set(heights)), 1)
+
+    def test_png_options_keep_current_quality_value(self) -> None:
+        self.dialog.quality_slider.setValue(83)
+        self.dialog.format_combo.setCurrentText("PNG")
+
+        self.assertEqual(self.dialog.options().quality, 83)
+
+    def test_quality_row_uses_format_neutral_label(self) -> None:
+        self.assertEqual(self.dialog.quality_label.text(), "图像质量")
+        self.assertEqual(self.dialog.quality_slider.accessibleName(), "图像质量")
 
     def test_dialog_exposes_no_sheet_or_cut_line_controls(self) -> None:
         self.assertFalse(hasattr(self.dialog, "object_combo"))

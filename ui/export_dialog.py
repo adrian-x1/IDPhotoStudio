@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QSlider,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -69,6 +70,7 @@ class AdvancedExportDialog(QDialog):
         self.format_combo.addItems(("JPG", "PNG", "PDF"))
         form.addRow("格式", self.format_combo)
 
+        self.quality_stack = QStackedWidget()
         quality_container = QWidget()
         quality_layout = QHBoxLayout(quality_container)
         quality_layout.setContentsMargins(0, 0, 0, 0)
@@ -76,7 +78,7 @@ class AdvancedExportDialog(QDialog):
         self.quality_slider = QSlider(Qt.Orientation.Horizontal)
         self.quality_slider.setRange(60, 100)
         self.quality_slider.setValue(95)
-        self.quality_slider.setAccessibleName("JPEG 质量")
+        self.quality_slider.setAccessibleName("图像质量")
         self.quality_slider.setAccessibleDescription("可选范围 60 到 100")
         self.quality_value_label = QLabel("95")
         self.quality_value_label.setObjectName("numericValue")
@@ -84,7 +86,15 @@ class AdvancedExportDialog(QDialog):
         self.quality_value_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         quality_layout.addWidget(self.quality_slider, 1)
         quality_layout.addWidget(self.quality_value_label)
-        form.addRow("JPEG 质量", quality_container)
+        self.quality_stack.addWidget(quality_container)
+
+        self.png_quality_note = QLabel("PNG 为无损格式，无需质量参数")
+        self.png_quality_note.setObjectName("dialogNote")
+        self.png_quality_note.setAccessibleName("PNG 质量说明")
+        self.quality_stack.addWidget(self.png_quality_note)
+
+        self.quality_label = QLabel("图像质量")
+        form.addRow(self.quality_label, self.quality_stack)
 
         self.dpi_combo = QComboBox()
         self.dpi_combo.setAccessibleName("导出 DPI")
@@ -155,8 +165,7 @@ class AdvancedExportDialog(QDialog):
 
     def _sync_control_states(self) -> None:
         options = self.options()
-        self.quality_slider.setEnabled(options.format != "PNG")
-        self.quality_value_label.setEnabled(options.format != "PNG")
+        self.quality_stack.setCurrentIndex(1 if options.format == "PNG" else 0)
         self.quality_value_label.setText(str(options.quality))
 
     def _update_estimate(self) -> None:
