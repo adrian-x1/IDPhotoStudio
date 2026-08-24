@@ -403,8 +403,11 @@ class MainWindow(QMainWindow):
         if isinstance(focused, QDoubleSpinBox):
             focused.clearFocus()
 
-    def __init__(self) -> None:
+    def __init__(self, *, hide_on_close: bool | None = None) -> None:
         super().__init__()
+        if hide_on_close is None:
+            hide_on_close = sys.platform == "darwin"
+        self.hide_on_close = hide_on_close
         self.specs = _load_specs()
         assert CUSTOM_SPEC_LABEL not in self.specs
         self._original_source_image: Image.Image | None = None
@@ -445,6 +448,11 @@ class MainWindow(QMainWindow):
         application = QApplication.instance()
         if isinstance(application, QApplication):
             apply_theme(application)
+            application.aboutToQuit.connect(self._release_background_work)
+            if self.hide_on_close:
+                application.applicationStateChanged.connect(
+                    self._restore_hidden_window
+                )
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
         self.setMinimumSize(1040, 680)
@@ -1838,7 +1846,21 @@ class MainWindow(QMainWindow):
         self._refresh_output_actions_enabled()
         self._refresh_warning_banner()
 
-    def closeEvent(self, event: QCloseEvent) -> None:
+    def _release_background_work(self) -> None:
         self._invalidate_crop_revision()
         self._thread_pool.clear()
+
+    def _restore_hidden_window(self, state: Qt.ApplicationState) -> None:
+        if state != Qt.ApplicationState.ApplicationActive or not self.isHidden():
+            return
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.hide_on_close:
+            event.ignore()
+            self.hide()
+            return
+        self._release_background_work()
         super().closeEvent(event)

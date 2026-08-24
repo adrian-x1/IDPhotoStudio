@@ -19,7 +19,7 @@ FONT_SENSITIVE = unittest.skipIf(
 )
 
 from PIL import Image
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import (
     QAccessible,
     QDragEnterEvent,
@@ -90,7 +90,7 @@ class MainWindowTests(unittest.TestCase):
             midline_x=500.0,
         )
         self.detection = FaceDetectionResult(self.face, 1)
-        self.window = MainWindow()
+        self.window = MainWindow(hide_on_close=False)
         self.window.show()
         self.app.processEvents()
 
@@ -129,6 +129,95 @@ class MainWindowTests(unittest.TestCase):
                 self.fail("timed out waiting for UI condition")
             self.app.processEvents()
             QTest.qWait(10)
+
+    def dispose_window(self, window: MainWindow) -> None:
+        window._thread_pool.clear()
+        self.assertTrue(
+            window._thread_pool.waitForDone(30_000),
+            "抠图 worker 未在超时内结束，会拖慢并饿死后续测试",
+        )
+        window.deleteLater()
+        QApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
+
+    def test_close_hides_window_and_ignores_event_when_enabled(self) -> None:
+        class RecordingMainWindow(MainWindow):
+            close_event_accepted: bool | None = None
+
+            def closeEvent(self, event) -> None:
+                super().closeEvent(event)
+                self.close_event_accepted = event.isAccepted()
+
+        window = RecordingMainWindow(hide_on_close=True)
+        try:
+            window.show()
+            self.app.processEvents()
+
+            self.assertFalse(window.close())
+            self.app.processEvents()
+
+            self.assertFalse(window.isVisible())
+            self.assertFalse(window.close_event_accepted)
+            self.assertEqual(window.windowTitle(), APP_NAME)
+        finally:
+            self.dispose_window(window)
+
+    def test_close_releases_background_work_when_hiding_is_disabled(self) -> None:
+        window = MainWindow(hide_on_close=False)
+        try:
+            window.show()
+            self.app.processEvents()
+            with patch.object(
+                window,
+                "_release_background_work",
+                wraps=window._release_background_work,
+            ) as release_background_work:
+                self.assertTrue(window.close())
+                self.app.processEvents()
+
+            self.assertFalse(window.isVisible())
+            release_background_work.assert_called_once_with()
+        finally:
+            self.dispose_window(window)
+
+    def test_application_active_restores_only_a_hidden_window(self) -> None:
+        window = MainWindow(hide_on_close=True)
+        try:
+            window.show()
+            self.app.processEvents()
+            window.hide()
+            self.app.processEvents()
+
+            with (
+                patch.object(window, "raise_") as raise_window,
+                patch.object(window, "activateWindow") as activate_window,
+            ):
+                self.app.applicationStateChanged.emit(
+                    Qt.ApplicationState.ApplicationActive
+                )
+                self.app.processEvents()
+                self.assertTrue(window.isVisible())
+                raise_window.assert_called_once_with()
+                activate_window.assert_called_once_with()
+
+                self.app.applicationStateChanged.emit(
+                    Qt.ApplicationState.ApplicationActive
+                )
+                self.app.processEvents()
+                raise_window.assert_called_once_with()
+                activate_window.assert_called_once_with()
+        finally:
+            self.dispose_window(window)
+
+    def test_about_to_quit_releases_background_work(self) -> None:
+        window = MainWindow(hide_on_close=True)
+        try:
+            with patch.object(window._thread_pool, "clear") as clear:
+                self.app.aboutToQuit.emit()
+
+            clear.assert_called_once_with()
+        finally:
+            self.dispose_window(window)
 
     @staticmethod
     def mime_with_urls(*urls: QUrl) -> QMimeData:

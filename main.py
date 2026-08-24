@@ -65,6 +65,8 @@ def install_chinese_translations(app: QApplication) -> QTranslator | None:
 
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
+    if sys.platform == "darwin":
+        app.setQuitOnLastWindowClosed(False)
     # Held on the app so the catalogue outlives this function.
     app._chinese_translator = install_chinese_translations(app)
     window = MainWindow()
