@@ -51,6 +51,7 @@ CONTROL_ICON_PATHS = {
     "rotate_right": _ICON_DIR / "rotate-right.svg",
     "reset_spin": _ICON_DIR / "reset-spin.svg",
     "add_photo": _ICON_DIR / "add-photo.svg",
+    "trash": _ICON_DIR / "trash.svg",
 }
 
 

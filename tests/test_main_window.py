@@ -465,6 +465,134 @@ class MainWindowTests(unittest.TestCase):
                 self.assertTrue(control.property("segmentItem"))
                 self.assertFalse(control.isEnabled())
 
+    def test_clear_photo_button_is_first_accessible_quiet_action(self) -> None:
+        button = self.window.clear_photo_button
+        layout = button.parentWidget().layout()
+
+        self.assertEqual(layout.indexOf(button), 0)
+        self.assertIs(layout.itemAt(1).widget(), self.window.photo_rotation_control)
+        self.assertEqual(button.text(), "")
+        self.assertEqual(button.property("variant"), "quiet")
+        self.assertFalse(button.icon().isNull())
+        self.assertEqual(button.width(), button.height())
+        self.assertEqual(button.accessibleName(), "清除照片")
+        self.assertEqual(button.toolTip(), "清除当前照片，回到初始状态")
+
+    def test_clear_photo_button_tracks_photo_and_clears_derived_state(self) -> None:
+        self.assertFalse(self.window.clear_photo_button.isEnabled())
+        self.assertTrue(self.load_portrait())
+        self.assertTrue(self.window.clear_photo_button.isEnabled())
+
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.window.rotate_photo_right_button.click()
+        self.window.landscape_crop_radio.click()
+        self.app.processEvents()
+        self.assertEqual(self.window._photo_rotation_quarters, 1)
+        self.assertTrue(self.window.landscape_crop_radio.isChecked())
+
+        self.window.clear_photo_button.click()
+        self.app.processEvents()
+
+        self.assertFalse(self.window.clear_photo_button.isEnabled())
+        self.assertIsNone(self.window.source_image)
+        self.assertIsNone(self.window._original_source_image)
+        self.assertTrue(self.window.crop_view.pixmap().isNull())
+        self.assertIsNone(self.window.crop_view.crop_box)
+        self.assertTrue(self.window.crop_preview.pixmap().isNull())
+        self.assertTrue(self.window.sheet_preview.pixmap().isNull())
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+        self.assertEqual(self.window._photo_rotation_quarters, 0)
+        self.assertTrue(self.window.portrait_crop_radio.isChecked())
+        self.assertEqual(self.window.status_label.text(), "已清除照片")
+
+    def test_clear_photo_preserves_spec_and_background_preferences(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.window.spec_combo.setCurrentText("三寸")
+        with patch.object(self.window, "_apply_background_selection"):
+            self.window.blue_background_radio.setChecked(True)
+        self.app.processEvents()
+
+        self.window.clear_photo_button.click()
+        self.app.processEvents()
+
+        self.assertEqual(self.window.spec_combo.currentText(), "三寸")
+        self.assertTrue(self.window.blue_background_radio.isChecked())
+
+    def test_clear_and_failed_load_share_the_same_empty_photo_state(self) -> None:
+        def empty_photo_state() -> dict[str, object]:
+            return {
+                "original_source_image": self.window._original_source_image,
+                "original_backdrop_is_white": (
+                    self.window._original_backdrop_is_white
+                ),
+                "cut_lines_user_overridden": (
+                    self.window._cut_lines_user_overridden
+                ),
+                "applying_auto_cut_lines": self.window._applying_auto_cut_lines,
+                "source_image": self.window.source_image,
+                "cut_lines_checked": self.window.cut_lines_check.isChecked(),
+                "face_detection": self.window._face_detection,
+                "photo_rotation_quarters": self.window._photo_rotation_quarters,
+                "crop_orientation_landscape": (
+                    self.window._crop_orientation_landscape
+                ),
+                "portrait_checked": self.window.portrait_crop_radio.isChecked(),
+                "face": self.window.face,
+                "face_count": self.window.face_count,
+                "input_warnings": tuple(self.window._input_warnings),
+                "crop_view_empty": self.window.crop_view.pixmap().isNull(),
+                "crop_box": self.window.crop_view.crop_box,
+                "rotation_enabled": (
+                    self.window.rotate_photo_left_button.isEnabled(),
+                    self.window.rotate_photo_right_button.isEnabled(),
+                ),
+                "orientation_enabled": (
+                    self.window.portrait_crop_radio.isEnabled(),
+                    self.window.landscape_crop_radio.isEnabled(),
+                ),
+                "reset_enabled": self.window.reset_crop_button.isEnabled(),
+                "clear_enabled": self.window.clear_photo_button.isEnabled(),
+                "cropped_original": self.window.cropped_original,
+                "finished_photo": self.window.finished_photo,
+                "sheet_image": self.window.sheet_image,
+                "sheet_layout": self.window.sheet_layout,
+                "crop_preview_empty": self.window.crop_preview.pixmap().isNull(),
+                "sheet_preview_empty": self.window.sheet_preview.pixmap().isNull(),
+                "progress_visible": self.window.progress_bar.isVisible(),
+            }
+
+        self.assertTrue(self.load_portrait())
+        self.window.clear_photo_button.click()
+        self.app.processEvents()
+        cleared_state = empty_photo_state()
+
+        bad_path = Path(self.temp_dir.name) / "broken-for-equivalence.jpg"
+        bad_path.write_text("not an image", encoding="utf-8")
+        self.assertFalse(self.window.load_image(bad_path))
+        failed_state = empty_photo_state()
+
+        self.assertEqual(failed_state, cleared_state)
+        self.assertIn("无法读取照片", self.window.status_label.text())
+
+    def test_clear_then_reimport_restores_automatic_cut_lines(self) -> None:
+        white_path = Path(self.temp_dir.name) / "white-portrait.jpg"
+        Image.new("RGB", (1000, 1200), (255, 255, 255)).save(white_path)
+
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.assertTrue(self.window.load_image(white_path))
+        self.assertTrue(self.window.cut_lines_check.isChecked())
+
+        self.window.clear_photo_button.click()
+        self.app.processEvents()
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.assertTrue(self.window.load_image(white_path))
+        self.assertTrue(self.window.cut_lines_check.isChecked())
+        self.assertIsNotNone(self.window.crop_view.crop_box)
+        self.assertFalse(self.window.crop_preview.pixmap().isNull())
+        self.assertFalse(self.window.sheet_preview.pixmap().isNull())
+
     def test_colored_background_segments_show_only_centered_accessible_dots(self) -> None:
         colored_radios = (
             (self.window.white_background_radio, "白底"),

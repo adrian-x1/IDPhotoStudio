@@ -688,6 +688,17 @@ class MainWindow(QMainWindow):
         paper_shadow.setColor(QColor(0, 0, 0, 115))
         self.sheet_preview.setGraphicsEffect(paper_shadow)
 
+        self.clear_photo_button = QPushButton("")
+        self.clear_photo_button.setProperty("variant", "quiet")
+        self.clear_photo_button.setIcon(
+            QIcon(str(CONTROL_ICON_PATHS["trash"]))
+        )
+        self.clear_photo_button.setIconSize(QSize(16, 16))
+        self.clear_photo_button.setAccessibleName("清除照片")
+        self.clear_photo_button.setToolTip("清除当前照片，回到初始状态")
+        self.clear_photo_button.setFixedSize(32, 32)
+        self.clear_photo_button.setEnabled(False)
+
         self.reset_crop_button = QPushButton("重置")
         self.reset_crop_button.setProperty("variant", "quiet")
         self.reset_crop_button.setAccessibleName(
@@ -793,7 +804,8 @@ class MainWindow(QMainWindow):
         crop_header_actions = QWidget()
         crop_header_layout = QHBoxLayout(crop_header_actions)
         crop_header_layout.setContentsMargins(0, 0, 0, 0)
-        crop_header_layout.setSpacing(6)
+        crop_header_layout.setSpacing(1)
+        crop_header_layout.addWidget(self.clear_photo_button)
         crop_header_layout.addWidget(self.photo_rotation_control)
         crop_header_layout.addWidget(self.crop_orientation_control)
         crop_header_layout.addWidget(self.reset_crop_button)
@@ -948,6 +960,12 @@ class MainWindow(QMainWindow):
         self.margin_spin.reset_to_default()
         self._clear_parameter_focus()
 
+    def _clear_photo(self) -> None:
+        if self._original_source_image is None:
+            return
+        self._invalidate_crop_revision()
+        self._reset_to_empty_state("已清除照片")
+
     def _connect_signals(self) -> None:
         self.import_button.clicked.connect(self._choose_image)
         self.crop_view.emptyStateActivated.connect(self._choose_image)
@@ -973,6 +991,7 @@ class MainWindow(QMainWindow):
             self._choose_advanced_export_destination
         )
         self.print_button.clicked.connect(self._print_current_sheet)
+        self.clear_photo_button.clicked.connect(self._clear_photo)
         self.reset_crop_button.clicked.connect(self._reset_to_ai_initial)
         self.gap_spin.reset_button.clicked.connect(self._reset_gap)
         self.margin_spin.reset_button.clicked.connect(self._reset_margin)
@@ -1267,24 +1286,7 @@ class MainWindow(QMainWindow):
             with Image.open(path) as opened:
                 source = ImageOps.exif_transpose(opened).convert("RGB")
         except (FileNotFoundError, OSError, ValueError) as error:
-            self._original_source_image = None
-            self._original_backdrop_is_white = False
-            self._cut_lines_user_overridden = False
-            self._applying_auto_cut_lines = False
-            self.source_image = None
-            self._apply_auto_cut_lines()
-            self._face_detection = None
-            self._photo_rotation_quarters = 0
-            self._crop_orientation_landscape = False
-            self.portrait_crop_radio.setChecked(True)
-            self.face_count = 0
-            self._input_warnings = []
-            self.crop_view.clear_image()
-            self._set_rotation_controls_enabled(False)
-            self.reset_crop_button.setEnabled(False)
-            self._clear_processed_previews()
-            self._set_matting_progress(False)
-            self.status_label.setText(f"无法读取照片：{error}")
+            self._reset_to_empty_state(f"无法读取照片：{error}")
             return False
 
         self._original_source_image = source
@@ -1301,12 +1303,35 @@ class MainWindow(QMainWindow):
         self.crop_view.set_image(source)
         return self._detect_current_face_and_refresh()
 
+    def _reset_to_empty_state(self, status_text: str) -> None:
+        self._original_source_image = None
+        self._original_backdrop_is_white = False
+        self._cut_lines_user_overridden = False
+        self._applying_auto_cut_lines = False
+        self.source_image = None
+        self._apply_auto_cut_lines()
+        self._face_detection = None
+        self._photo_rotation_quarters = 0
+        self._crop_orientation_landscape = False
+        self.portrait_crop_radio.setChecked(True)
+        self.face_count = 0
+        self._input_warnings = []
+        self.crop_view.clear_image()
+        self._set_rotation_controls_enabled(False)
+        self.reset_crop_button.setEnabled(False)
+        self._clear_processed_previews()
+        self._set_matting_progress(False)
+        self.status_label.setText(status_text)
+
     def _set_rotation_controls_enabled(self, enabled: bool) -> None:
         for control in (
             self.rotate_photo_left_button,
             self.rotate_photo_right_button,
         ):
             control.setEnabled(enabled)
+        self.clear_photo_button.setEnabled(
+            self._original_source_image is not None
+        )
         self._refresh_crop_orientation_controls()
 
     def _refresh_crop_orientation_controls(self) -> None:
