@@ -471,6 +471,7 @@ class MainWindowTests(unittest.TestCase):
 
         self.assertEqual(layout.indexOf(button), 0)
         self.assertIs(layout.itemAt(1).widget(), self.window.photo_rotation_control)
+        self.assertEqual(layout.spacing(), 6)
         self.assertEqual(button.text(), "")
         self.assertEqual(button.property("variant"), "quiet")
         self.assertFalse(button.icon().isNull())
@@ -2623,10 +2624,10 @@ class MainWindowTests(unittest.TestCase):
         status_bar = getattr(self.window, "status_bar", None)
         self.assertIsNotNone(right_column)
         self.assertIsNotNone(status_bar)
-        self.assertEqual(self.window.minimumWidth(), 1040)
+        self.assertEqual(self.window.minimumWidth(), 1070)
         self.assertEqual(self.window.minimumHeight(), 680)
 
-        self.window.resize(1040, 680)
+        self.window.resize(1070, 680)
         self.app.processEvents()
 
         self.assertEqual(parameters_panel.width(), 220)
