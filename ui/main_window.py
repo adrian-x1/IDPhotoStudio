@@ -29,8 +29,10 @@ from PySide6.QtGui import (
     QFocusEvent,
     QFontMetrics,
     QIcon,
+    QLinearGradient,
     QPainter,
     QPaintEvent,
+    QPainterPath,
     QPixmap,
     QResizeEvent,
     QValidator,
@@ -91,7 +93,12 @@ from ui.crop_view import CropView
 from ui.export_dialog import AdvancedExportDialog
 from ui.matting_worker import MattingWorker
 from ui.printing import PrintOutcome, print_sheet
-from ui.theme import COLORS, CONTROL_ICON_PATHS, apply_theme
+from ui.theme import (
+    APP_TITLE_GRADIENT,
+    COLORS,
+    CONTROL_ICON_PATHS,
+    apply_theme,
+)
 
 
 ORIGINAL_BACKGROUND = "保持原底"
@@ -205,6 +212,50 @@ class ImagePreview(QLabel):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
+
+
+class RainbowTitleLabel(QLabel):
+    """Paint the wordmark with one continuous horizontal color gradient."""
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        main_text = "ID Photo"
+        studio_text = " Studio"
+        main_font = self.font()
+        studio_font = QFont(main_font)
+        studio_font.setWeight(QFont.Weight.Light)
+        main_metrics = QFontMetrics(main_font)
+        studio_metrics = QFontMetrics(studio_font)
+        main_width = main_metrics.horizontalAdvance(main_text)
+        total_width = main_width + studio_metrics.horizontalAdvance(studio_text)
+
+        content = self.contentsRect()
+        baseline = (
+            content.top()
+            + (content.height() - main_metrics.height()) / 2
+            + main_metrics.ascent()
+        )
+        path = QPainterPath()
+        path.addText(float(content.left()), baseline, main_font, main_text)
+        path.addText(
+            float(content.left() + main_width),
+            baseline,
+            studio_font,
+            studio_text,
+        )
+
+        gradient = QLinearGradient(
+            float(content.left()),
+            0.0,
+            float(content.left() + total_width),
+            0.0,
+        )
+        for position, color in APP_TITLE_GRADIENT:
+            gradient.setColorAt(position, QColor(color))
+        painter.fillPath(path, gradient)
 
 
 class SegmentRadioButton(QRadioButton):
@@ -496,7 +547,7 @@ class MainWindow(QMainWindow):
         header_layout.setContentsMargins(4, 0, 4, 0)
         header_layout.setSpacing(8)
 
-        app_title = QLabel(APP_TITLE_HTML)
+        app_title = RainbowTitleLabel(APP_TITLE_HTML)
         app_title.setObjectName("appTitle")
         app_title.setTextFormat(Qt.TextFormat.RichText)
         app_title.setAccessibleName(APP_NAME)

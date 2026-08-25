@@ -219,15 +219,20 @@ class ThemeTests(unittest.TestCase):
             theme.APP_STYLESHEET,
         )
 
-    def test_header_title_and_export_menu_use_existing_theme_tokens(self) -> None:
+    def test_header_title_uses_a_horizontal_rainbow_gradient(self) -> None:
         theme = self.load_theme()
 
-        self.assertIn(
-            "QLabel#appTitle {\n"
-            f'    color: {theme.COLORS["text"]};\n'
-            "    font-size: 24px;",
-            theme.APP_STYLESHEET,
+        self.assertEqual(len(theme.APP_TITLE_GRADIENT), 7)
+        self.assertEqual(theme.APP_TITLE_GRADIENT[0][0], 0.0)
+        self.assertEqual(theme.APP_TITLE_GRADIENT[-1][0], 1.0)
+        self.assertEqual(
+            [position for position, _color in theme.APP_TITLE_GRADIENT],
+            sorted(position for position, _color in theme.APP_TITLE_GRADIENT),
         )
+        title_rule = theme.APP_STYLESHEET.split("QLabel#appTitle {", 1)[1]
+        title_rule = title_rule.split("}", 1)[0]
+        self.assertIn(f'color: {theme.COLORS["text"]}', title_rule)
+        self.assertIn("font-size: 24px", title_rule)
         self.assertNotIn("QLabel#appSubtitle", theme.APP_STYLESHEET)
 
 

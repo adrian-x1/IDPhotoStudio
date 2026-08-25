@@ -33,6 +33,16 @@ COLORS = {
     "error_text": "#F08A8A",
 }
 
+APP_TITLE_GRADIENT = (
+    (0.00, "#FF6B6B"),
+    (0.17, "#FFB84D"),
+    (0.34, "#F6E05E"),
+    (0.51, "#57D38C"),
+    (0.68, "#56C8FF"),
+    (0.84, "#7C83FF"),
+    (1.00, "#D879FF"),
+)
+
 
 def _resource_root() -> Path:
     bundle_root = getattr(sys, "_MEIPASS", None)

@@ -55,6 +55,7 @@ from core.layout import CUSTOM_SIZE_MAX_MM, CUSTOM_SIZE_MIN_MM, compose_sheet
 from core.metrics import POSE_WARNING_THRESHOLD_DEGREES
 from ui.main_window import (
     APP_NAME,
+    RainbowTitleLabel,
     SegmentRadioButton,
     APP_TITLE_HTML,
     CUSTOM_SIZE_ENTRY_MAX_MM,
@@ -68,6 +69,7 @@ from ui.main_window import (
     SUPPORTED_IMAGE_SUFFIXES,
     MainWindow,
 )
+from ui.theme import APP_TITLE_GRADIENT
 from ui.printing import PrintOutcome
 from ui.export_dialog import AdvancedExportOptions
 
@@ -2168,9 +2170,20 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(hasattr(self.window, removed_name))
         title = header.findChild(QLabel, "appTitle")
         self.assertIsNotNone(title)
+        self.assertIsInstance(title, RainbowTitleLabel)
         self.assertEqual(title.text(), APP_TITLE_HTML)
         self.assertEqual(title.accessibleName(), APP_NAME)
         self.assertEqual(title.textFormat(), Qt.TextFormat.RichText)
+        with patch("ui.main_window.QPainter") as painter_class:
+            title.paintEvent(None)
+        painted_gradient = painter_class.return_value.fillPath.call_args.args[1]
+        self.assertEqual(
+            [
+                (position, color.name().upper())
+                for position, color in painted_gradient.stops()
+            ],
+            list(APP_TITLE_GRADIENT),
+        )
         # The wordmark reads as plain text once the weight markup is stripped.
         self.assertEqual(
             re.sub(r"<[^>]+>", "", title.text()),
