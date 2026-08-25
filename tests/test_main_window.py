@@ -1005,6 +1005,7 @@ class MainWindowTests(unittest.TestCase):
                 self.assertIs(knob.parentWidget(), spinbox)
                 self.assertFalse(knob.icon().isNull())
                 self.assertEqual(knob.toolTip(), tooltip)
+                self.assertTrue(knob.isHidden())
                 # Centred vertically and clear of the step arrows.
                 self.assertLessEqual(
                     abs((knob.y() + knob.height() / 2) - spinbox.height() / 2),
@@ -1021,13 +1022,17 @@ class MainWindowTests(unittest.TestCase):
 
         self.window.gap_spin.setValue(6.5)
         self.window.margin_spin.setValue(4.0)
+        self.assertFalse(self.window.gap_spin.reset_button.isHidden())
+        self.assertFalse(self.window.margin_spin.reset_button.isHidden())
 
         self.window.gap_spin.reset_button.click()
         self.assertEqual(self.window.gap_spin.value(), DEFAULT_SPACING_MM)
+        self.assertTrue(self.window.gap_spin.reset_button.isHidden())
         self.assertEqual(self.window.margin_spin.value(), 4.0)
 
         self.window.margin_spin.reset_button.click()
         self.assertEqual(self.window.margin_spin.value(), DEFAULT_SPACING_MM)
+        self.assertTrue(self.window.margin_spin.reset_button.isHidden())
 
     @FONT_SENSITIVE
     def test_orientation_segments_are_equal_width_with_centred_labels(self) -> None:

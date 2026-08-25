@@ -148,6 +148,23 @@ class ThemeTests(unittest.TestCase):
                 self.assertIn("background: transparent", block)
                 self.assertIn("border: 0", block)
 
+    def test_background_choices_share_one_selected_rule(self) -> None:
+        theme = self.load_theme()
+        stylesheet = theme.APP_STYLESHEET
+        selector = 'QRadioButton[segment="true"]:checked {'
+        start = stylesheet.index(selector)
+        block = stylesheet[start : stylesheet.index("}", start)]
+
+        self.assertIn(f'border: 1px solid {theme.COLORS["primary"]}', block)
+        for object_name in (
+            "backgroundOriginal",
+            "backgroundWhite",
+            "backgroundBlue",
+            "backgroundRed",
+        ):
+            with self.subTest(object_name=object_name):
+                self.assertNotIn(f"QRadioButton#{object_name}:checked", stylesheet)
+
     def test_control_icons_resolve_from_pyinstaller_bundle(self) -> None:
         theme = self.load_theme()
 
@@ -207,8 +224,8 @@ class ThemeTests(unittest.TestCase):
 
         self.assertIn(
             "QLabel#appTitle {\n"
-            f'    color: {theme.COLORS["primary"]};\n'
-            "    font-size: 26px;",
+            f'    color: {theme.COLORS["text"]};\n'
+            "    font-size: 24px;",
             theme.APP_STYLESHEET,
         )
         self.assertNotIn("QLabel#appSubtitle", theme.APP_STYLESHEET)

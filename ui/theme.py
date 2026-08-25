@@ -118,8 +118,8 @@ QLabel#numericValue {{
    weight here covers "ID Photo"; the lighter "Studio" is set on its own span
    in APP_TITLE_HTML. */
 QLabel#appTitle {{
-    color: {COLORS["primary"]};
-    font-size: 26px;
+    color: {COLORS["text"]};
+    font-size: 24px;
     font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
     font-weight: 600;
     letter-spacing: 0.5px;

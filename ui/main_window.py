@@ -315,9 +315,14 @@ class SpacingSpinBox(QDoubleSpinBox):
         # Taking focus would leave the field ringed as if it were being edited.
         self.reset_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.reset_button.setCursor(Qt.CursorShape.ArrowCursor)
+        self.valueChanged.connect(self._refresh_reset_button_visibility)
+        self._refresh_reset_button_visibility(self.value())
 
     def reset_to_default(self) -> None:
         self.setValue(DEFAULT_SPACING_MM)
+
+    def _refresh_reset_button_visibility(self, value: float) -> None:
+        self.reset_button.setVisible(value != DEFAULT_SPACING_MM)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
