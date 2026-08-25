@@ -180,6 +180,8 @@ def calculate_crop_box(
         fit_scale = min(image_width / crop_width, image_height / crop_height)
         crop_width *= fit_scale
         crop_height *= fit_scale
+        crop_width = min(crop_width, image_width)
+        crop_height = min(crop_height, image_height)
         left = face.midline_x - crop_width / 2
         top = face.eyes_center.y - crop_height * (
             EYE_LINE + lower_edge_lift_ratio

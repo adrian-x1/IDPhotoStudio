@@ -126,6 +126,81 @@ class CropGeometryTests(unittest.TestCase):
         self.assertLessEqual(result.box.bottom, 1000.0)
         self.assertAlmostEqual(result.box.width / result.box.height, 25 / 35)
 
+    def test_user_reported_custom_size_stays_inside_image_after_scaling(self) -> None:
+        # This is the real user-reported scene: 11 x 10 mm, a 792 x 1109
+        # image, and a measured face height of 600 px with centered anchors.
+        face = self.face(600.0, Point(792 / 2, 1109 / 2))
+
+        box = calculate_crop_box(
+            face,
+            792,
+            1109,
+            TargetSize(11.0, 10.0),
+        ).box
+
+        self.assertGreaterEqual(box.left, 0.0)
+
+    def test_custom_size_scan_stays_inside_image_and_preserves_ratio(self) -> None:
+        image_sizes = ((792, 1109), (1109, 792), (600, 600))
+        face_heights = (300.0, 900.0, 1500.0)
+        dimension_values = range(10, 153, 7)
+        combination_count = 0
+
+        for width_mm in dimension_values:
+            for height_mm in dimension_values:
+                target = TargetSize(float(width_mm), float(height_mm))
+                for image_width, image_height in image_sizes:
+                    for face_height in face_heights:
+                        combination_count += 1
+                        with self.subTest(
+                            width_mm=width_mm,
+                            height_mm=height_mm,
+                            image_width=image_width,
+                            image_height=image_height,
+                            face_height=face_height,
+                        ):
+                            face = self.face(
+                                face_height,
+                                Point(image_width / 2, image_height / 2),
+                            )
+                            box = calculate_crop_box(
+                                face,
+                                image_width,
+                                image_height,
+                                target,
+                            ).box
+
+                            self.assertGreaterEqual(box.left, 0.0)
+                            self.assertGreaterEqual(box.top, 0.0)
+                            self.assertLessEqual(box.right, image_width)
+                            self.assertLessEqual(box.bottom, image_height)
+                            relative_ratio_error = abs(
+                                box.width / box.height - target.aspect_ratio
+                            ) / target.aspect_ratio
+                            self.assertLess(relative_ratio_error, 1e-9)
+
+        self.assertEqual(combination_count, 3969)
+
+    def test_fit_clamp_does_not_change_crop_that_already_fits(self) -> None:
+        face = self.face(600.0, Point(2000.0, 2000.0))
+
+        box = calculate_crop_box(
+            face,
+            4000,
+            4000,
+            TargetSize(25.0, 35.0),
+        ).box
+
+        self.assertEqual(
+            box,
+            CropBox(
+                left=1567.6357142857141,
+                top=1426.77143,
+                right=2432.364285714286,
+                bottom=2637.39143,
+            ),
+        )
+
     def test_resolution_shortage_is_independent_of_space_shortage(self) -> None:
         face = self.face(100.0, Point(500.0, 500.0))
 

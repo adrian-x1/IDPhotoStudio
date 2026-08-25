@@ -10,7 +10,15 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 
-from core.crop import CropBox, TargetSize, integer_crop_bounds
+from core.crop import (
+    CropBox,
+    FaceGeometry,
+    HeadPose,
+    Point,
+    TargetSize,
+    calculate_crop_box,
+    integer_crop_bounds,
+)
 from ui.crop_view import CropView
 
 
@@ -171,6 +179,36 @@ class CropViewTests(unittest.TestCase):
             2 / 3,
         )
         self.assertFalse(self.view.pixmap().isNull())
+
+    def test_scaled_edge_crop_is_accepted_by_set_content(self) -> None:
+        image = Image.new("RGB", (792, 1109), (80, 100, 120))
+        center = Point(image.width / 2, image.height / 2)
+        face = FaceGeometry(
+            bbox_width=600.0,
+            chin=Point(center.x, center.y + 300.0),
+            forehead=Point(center.x, center.y - 300.0),
+            eyes_center=center,
+            roll_degrees=0.0,
+            face_height=600.0,
+            head_pose=HeadPose(0.0, 0.0, 0.0, 0.0),
+            midline_x=center.x,
+        )
+        target = TargetSize(11.0, 10.0)
+        box = calculate_crop_box(
+            face,
+            image.width,
+            image.height,
+            target,
+        ).box
+
+        self.view.set_content(
+            image,
+            box,
+            target.aspect_ratio,
+            target_size=target,
+        )
+
+        self.assertIsNotNone(self.view.crop_pixel_size)
 
     def test_crop_overlay_uses_dark_mask_and_white_corner_marks(self) -> None:
         rendered = self.view.grab().toImage()
