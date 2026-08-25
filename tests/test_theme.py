@@ -99,6 +99,36 @@ class ThemeTests(unittest.TestCase):
             with self.subTest(icon=path.name):
                 self.assertTrue(path.is_file())
 
+    def test_quiet_actions_stay_borderless_across_visual_states(self) -> None:
+        theme = self.load_theme()
+        stylesheet = theme.APP_STYLESHEET
+
+        selectors = (
+            'QPushButton[variant="quiet"] {',
+            'QPushButton[variant="quiet"]:hover {',
+            'QPushButton[variant="quiet"]:pressed {',
+            'QPushButton[variant="quiet"]:disabled {',
+            'QPushButton[variant="quiet"]:focus {',
+        )
+        for selector in selectors:
+            with self.subTest(selector=selector):
+                start = stylesheet.index(selector)
+                block = stylesheet[start : stylesheet.index("}", start)]
+                self.assertIn("border-color: transparent", block)
+
+        enabled_start = stylesheet.index(selectors[0])
+        enabled_block = stylesheet[
+            enabled_start : stylesheet.index("}", enabled_start)
+        ]
+        self.assertIn(f'color: {theme.COLORS["text"]}', enabled_block)
+
+        disabled_start = stylesheet.index(selectors[3])
+        disabled_block = stylesheet[
+            disabled_start : stylesheet.index("}", disabled_start)
+        ]
+        self.assertIn(f'color: {theme.COLORS["disabled_text"]}', disabled_block)
+        self.assertIn("background: transparent", disabled_block)
+
     def test_hidden_radio_indicators_disable_the_native_drawing(self) -> None:
         """Zero-sizing an indicator is not enough on macOS.
 

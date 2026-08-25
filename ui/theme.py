@@ -242,7 +242,7 @@ QPushButton[variant="primary"]:pressed {{
 QPushButton[variant="quiet"] {{
     min-height: 30px;
     padding: 0 8px;
-    color: {COLORS["muted_text"]};
+    color: {COLORS["text"]};
     background: transparent;
     border-color: transparent;
 }}
@@ -250,7 +250,12 @@ QPushButton[variant="quiet"] {{
 QPushButton[variant="quiet"]:hover {{
     color: {COLORS["text"]};
     background: {COLORS["control"]};
-    border-color: {COLORS["border"]};
+    border-color: transparent;
+}}
+
+QPushButton[variant="quiet"]:pressed {{
+    background: {COLORS["border"]};
+    border-color: transparent;
 }}
 
 QWidget[segmentedControl="true"] {{
@@ -317,6 +322,12 @@ QPushButton:disabled {{
     color: {COLORS["disabled_text"]};
     background: {COLORS["control"]};
     border-color: {COLORS["border"]};
+}}
+
+QPushButton[variant="quiet"]:disabled {{
+    color: {COLORS["disabled_text"]};
+    background: transparent;
+    border-color: transparent;
 }}
 
 QToolButton {{
@@ -388,6 +399,11 @@ QDoubleSpinBox:focus,
 QRadioButton:focus,
 QCheckBox:focus {{
     border: 1px solid {COLORS["focus"]};
+}}
+
+QPushButton[variant="quiet"]:focus {{
+    background: {COLORS["control"]};
+    border-color: transparent;
 }}
 
 QComboBox {{
