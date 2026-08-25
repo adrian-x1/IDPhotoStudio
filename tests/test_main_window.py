@@ -2649,9 +2649,6 @@ class MainWindowTests(unittest.TestCase):
         self.app.processEvents()
 
         self.assertEqual(parameters_panel.width(), 220)
-        preview_ratio = self.window.original_card.width() / right_column.width()
-        self.assertGreater(preview_ratio, 1.08)
-        self.assertLess(preview_ratio, 1.22)
         self.assertLess(parameters_panel.x(), self.window.original_card.x())
         self.assertLess(self.window.original_card.x(), right_column.x())
         self.assertLess(self.window.crop_card.y(), self.window.sheet_card.y())
@@ -2693,6 +2690,16 @@ class MainWindowTests(unittest.TestCase):
             )
         ]
         self.assertLessEqual(max(radio_widths) - min(radio_widths), 1)
+
+        # Do not measure this ratio at the 1070x680 minimum: control minimum
+        # widths then dominate and depend on font metrics (CI 1.2253 vs local
+        # 1.2071, with CI missing Sans Serif).  Once stretch weights dominate,
+        # measurements from 1200 to 2400 px stay near 1.151 (range 0.0007).
+        self.window.resize(1600, 900)
+        self.app.processEvents()
+        preview_ratio = self.window.original_card.width() / right_column.width()
+        self.assertGreater(preview_ratio, 1.13)
+        self.assertLess(preview_ratio, 1.17)
 
     def test_sheet_count_uses_visual_labels_without_changing_count_contract(self) -> None:
         self.assertTrue(self.load_portrait())
