@@ -465,6 +465,10 @@ QDoubleSpinBox {{
     border-radius: 8px;
 }}
 
+QDoubleSpinBox:disabled {{
+    color: {COLORS["disabled_text"]};
+}}
+
 QDoubleSpinBox[invalid="true"] {{
     border: 1px solid {COLORS["error"]};
 }}
@@ -640,6 +644,11 @@ QSlider::handle:horizontal {{
 QSlider::handle:horizontal:hover,
 QSlider::handle:horizontal:focus {{
     border-color: {COLORS["focus"]};
+}}
+
+QSlider::sub-page:horizontal:disabled,
+QSlider::handle:horizontal:disabled {{
+    background: {COLORS["disabled_text"]};
 }}
 
 QProgressBar {{

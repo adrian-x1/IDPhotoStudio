@@ -1134,6 +1134,37 @@ class MainWindowTests(unittest.TestCase):
         with Image.open(destination) as exported:
             self.assertEqual(exported.size, (480, 640))
 
+    def test_advanced_export_writes_a_file_within_the_size_limit(self) -> None:
+        # Noise keeps the photo far above the limit at the default quality.
+        Image.effect_noise((1000, 1200), 10).convert("RGB").save(
+            self.image_path, quality=95
+        )
+        self.assertTrue(self.load_portrait())
+        self.select_custom_pixel_spec()
+        self.type_into(self.window.custom_pixel_width_spin, "480")
+        self.type_into(self.window.custom_pixel_height_spin, "640")
+        destination = Path(self.temp_dir.name) / "limited.jpg"
+
+        class LimitedExportDialog(AdvancedExportDialog):
+            def exec(self) -> QDialog.DialogCode:
+                self.size_limit_check.setChecked(True)
+                self.size_limit_spin.setValue(40)
+                self.accept()
+                return QDialog.DialogCode(self.result())
+
+        with (
+            patch("ui.main_window.AdvancedExportDialog", LimitedExportDialog),
+            patch(
+                "ui.main_window.QFileDialog.getSaveFileName",
+                return_value=(str(destination), ""),
+            ),
+        ):
+            self.window.advanced_export_action.trigger()
+
+        self.assertLessEqual(destination.stat().st_size, 40 * 1000)
+        with Image.open(destination) as exported:
+            self.assertEqual(exported.size, (480, 640))
+
     def test_custom_pixel_size_uses_pixels_in_all_export_default_names(
         self,
     ) -> None:

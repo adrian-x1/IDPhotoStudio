@@ -12,6 +12,9 @@ from core.units import DPI, mm_to_px
 
 
 OUTPUT_DPI = DPI
+# Quality bounds for fitting a file-size limit.  95 is the default export
+# quality; above it JPEG grows quickly for no visible gain.
+AUTO_QUALITY_RANGE = (10, 95)
 ExportDestination = str | PathLike[str] | BinaryIO
 
 
@@ -118,3 +121,30 @@ def estimate_export_bytes(
     else:
         raise ValueError(f"unsupported export format: {fmt}")
     return buffer.tell()
+
+
+def fit_quality_to_size(
+    image: Image.Image,
+    fmt: str,
+    max_bytes: int,
+    *,
+    dpi: int = OUTPUT_DPI,
+) -> tuple[int, int] | None:
+    """Return the highest quality, with its byte count, that fits ``max_bytes``.
+
+    Searches ``AUTO_QUALITY_RANGE`` by bisection, relying on encoded size
+    growing with quality.  Only qualities that were actually encoded within
+    the limit are ever returned, so the result always fits.  ``None`` means
+    even the lowest quality is too large.
+    """
+    lowest, highest = AUTO_QUALITY_RANGE
+    best: tuple[int, int] | None = None
+    while lowest <= highest:
+        quality = (lowest + highest) // 2
+        byte_count = estimate_export_bytes(image, fmt, dpi=dpi, quality=quality)
+        if byte_count <= max_bytes:
+            best = (quality, byte_count)
+            lowest = quality + 1
+        else:
+            highest = quality - 1
+    return best

@@ -9,10 +9,12 @@ from unittest.mock import call, patch
 from PIL import Image, JpegImagePlugin
 
 from core.export import (
+    AUTO_QUALITY_RANGE,
     estimate_export_bytes,
     export_jpeg,
     export_pdf,
     export_png,
+    fit_quality_to_size,
     render_photo,
     resample_to_dpi,
 )
@@ -215,6 +217,38 @@ class ExportTests(unittest.TestCase):
                         ),
                         written.tell(),
                     )
+
+    def test_fitted_quality_is_the_highest_that_stays_within_the_limit(
+        self,
+    ) -> None:
+        image = Image.effect_noise((480, 640), 10).convert("RGB")
+
+        for fmt in ("JPG", "PDF"):
+            with self.subTest(format=fmt):
+                fitted = fit_quality_to_size(image, fmt, 50_000, dpi=300)
+                self.assertIsNotNone(fitted)
+                quality, byte_count = fitted
+                self.assertLess(quality, AUTO_QUALITY_RANGE[1])
+                self.assertEqual(
+                    byte_count,
+                    estimate_export_bytes(image, fmt, quality=quality, dpi=300),
+                )
+                self.assertLessEqual(byte_count, 50_000)
+                self.assertGreater(
+                    estimate_export_bytes(
+                        image, fmt, quality=quality + 1, dpi=300
+                    ),
+                    50_000,
+                )
+
+    def test_fitting_reports_limits_that_cannot_be_met_or_never_bind(
+        self,
+    ) -> None:
+        image = Image.effect_noise((480, 640), 10).convert("RGB")
+
+        self.assertIsNone(fit_quality_to_size(image, "JPG", 5_000))
+        quality, _byte_count = fit_quality_to_size(image, "JPG", 10_000_000)
+        self.assertEqual(quality, AUTO_QUALITY_RANGE[1])
 
     def test_estimate_export_bytes_rejects_unknown_format_and_options(self) -> None:
         image = Image.new("RGB", (10, 10), "white")

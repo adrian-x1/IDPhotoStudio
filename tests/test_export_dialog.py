@@ -6,11 +6,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
-from core.export import resample_to_dpi
+from core.export import estimate_export_bytes, resample_to_dpi
 from core.units import px_to_mm
-from ui.export_dialog import ESTIMATE_DEBOUNCE_MS, AdvancedExportDialog
+from ui.export_dialog import (
+    BYTES_PER_LIMIT_KB,
+    ESTIMATE_DEBOUNCE_MS,
+    AdvancedExportDialog,
+)
 
 
 class AdvancedExportDialogTests(unittest.TestCase):
@@ -37,6 +41,8 @@ class AdvancedExportDialogTests(unittest.TestCase):
         self.assertEqual(options.quality, 95)
         self.assertEqual(options.dpi, 300)
         self.assertTrue(self.dialog.dpi_combo.isEnabled())
+        self.assertFalse(self.dialog.size_limit_check.isChecked())
+        self.assertIsNone(options.max_kilobytes)
         self.assertEqual(self.dialog.quality_stack.currentIndex(), 0)
         self.assertIn("600 DPI 只是放大", self.dialog.dpi_note.text())
 
@@ -91,6 +97,82 @@ class AdvancedExportDialogTests(unittest.TestCase):
             image, width_mm, height_mm, dialog.options().dpi
         )
         self.assertEqual(prepared.size, (480, 640))
+
+    def noisy_dialog(self) -> AdvancedExportDialog:
+        # Noise compresses to roughly 9 KB at quality 10 and 155 KB at 95.
+        dialog = AdvancedExportDialog(
+            photo_image=Image.effect_noise((480, 640), 10).convert("RGB"),
+            photo_size_mm=(px_to_mm(480), px_to_mm(640)),
+            fixed_pixel_size=(480, 640),
+        )
+        self.addCleanup(dialog.deleteLater)
+        return dialog
+
+    def test_size_limit_picks_the_quality_and_takes_over_the_slider(
+        self,
+    ) -> None:
+        dialog = self.noisy_dialog()
+        dialog.size_limit_check.setChecked(True)
+        dialog.size_limit_spin.setValue(50)
+        self.assertFalse(dialog.quality_slider.isEnabled())
+        self.assertEqual(dialog.quality_value_label.text(), "自动")
+
+        QTest.qWait(ESTIMATE_DEBOUNCE_MS + 50)
+        options = dialog.options()
+
+        self.assertEqual(options.max_kilobytes, 50)
+        self.assertNotEqual(options.quality, dialog.quality_slider.value())
+        self.assertEqual(dialog.quality_value_label.text(), str(options.quality))
+        image, (width_mm, height_mm) = dialog.selected_image_and_size()
+        prepared = resample_to_dpi(image, width_mm, height_mm, options.dpi)
+        written = estimate_export_bytes(
+            prepared, "JPG", quality=options.quality, dpi=options.dpi
+        )
+        self.assertLessEqual(written, 50 * BYTES_PER_LIMIT_KB)
+        self.assertTrue(dialog.save_button.isEnabled())
+
+        dialog.size_limit_check.setChecked(False)
+        self.assertTrue(dialog.quality_slider.isEnabled())
+        self.assertEqual(dialog.options().quality, 95)
+        self.assertIsNone(dialog.options().max_kilobytes)
+
+    def test_unreachable_size_limit_blocks_export(self) -> None:
+        dialog = self.noisy_dialog()
+        dialog.size_limit_check.setChecked(True)
+        dialog.size_limit_spin.setValue(5)
+        QTest.qWait(ESTIMATE_DEBOUNCE_MS + 50)
+
+        self.assertEqual(dialog.estimate_value_label.text(), "最低质量也超出上限")
+        self.assertFalse(dialog.save_button.isEnabled())
+        dialog.accept()
+        self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_export_inside_the_debounce_window_uses_a_fresh_fit(self) -> None:
+        dialog = self.noisy_dialog()
+        dialog.size_limit_check.setChecked(True)
+        dialog.size_limit_spin.setValue(30)
+        self.assertTrue(dialog._estimate_timer.isActive())
+
+        dialog.accept()
+
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        options = dialog.options()
+        image, (width_mm, height_mm) = dialog.selected_image_and_size()
+        prepared = resample_to_dpi(image, width_mm, height_mm, options.dpi)
+        self.assertLessEqual(
+            estimate_export_bytes(
+                prepared, "JPG", quality=options.quality, dpi=options.dpi
+            ),
+            30 * BYTES_PER_LIMIT_KB,
+        )
+
+    def test_png_ignores_the_size_limit(self) -> None:
+        dialog = self.noisy_dialog()
+        dialog.size_limit_check.setChecked(True)
+        dialog.format_combo.setCurrentText("PNG")
+
+        self.assertIsNone(dialog.options().max_kilobytes)
+        self.assertEqual(dialog.quality_stack.currentIndex(), 1)
 
     def test_rapid_parameter_changes_debounce_one_estimate(self) -> None:
         prepared = Image.new("RGB", (100, 100), "white")
