@@ -2373,6 +2373,31 @@ class MainWindowTests(unittest.TestCase):
 
         open_dialog.assert_called_once()
 
+    def test_the_gold_button_follows_the_next_step(self) -> None:
+        self.assertEqual(self.window.import_button.property("variant"), "primary")
+        self.assertIsNone(self.window.print_button.property("variant"))
+
+        self.assertTrue(self.load_portrait())
+        self.assertIsNone(self.window.import_button.property("variant"))
+        self.assertEqual(self.window.print_button.property("variant"), "primary")
+
+        # A sheet that no longer fits leaves nothing to print, but the photo is
+        # still loaded, so importing is not the next step either.
+        self.select_custom_spec()
+        self.commit_custom_size(self.window.custom_width_spin, 100)
+        self.commit_custom_size(self.window.custom_height_spin, 150)
+        self.window.margin_spin.setValue(20)
+        self.app.processEvents()
+        self.assertIsNotNone(self.window.finished_photo)
+        self.assertIsNone(self.window.sheet_image)
+        self.assertIsNone(self.window.import_button.property("variant"))
+        self.assertIsNone(self.window.print_button.property("variant"))
+
+        self.window.clear_photo_button.click()
+        self.app.processEvents()
+        self.assertEqual(self.window.import_button.property("variant"), "primary")
+        self.assertIsNone(self.window.print_button.property("variant"))
+
     def test_empty_sheet_count_is_styled_as_a_placeholder(self) -> None:
         self.assertEqual(self.window.count_number_label.text(), "—")
         self.assertTrue(self.window.count_number_label.property("empty"))
@@ -2436,9 +2461,9 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.import_button.text(), "导入")
         self.assertEqual(self.window.export_button.text(), "导出")
         self.assertEqual(self.window.print_button.text(), "打印")
-        self.assertIsNone(self.window.import_button.property("variant"))
+        self.assertEqual(self.window.import_button.property("variant"), "primary")
         self.assertIsNone(self.window.export_button.property("variant"))
-        self.assertEqual(self.window.print_button.property("variant"), "primary")
+        self.assertIsNone(self.window.print_button.property("variant"))
         for button in (
             self.window.import_button,
             self.window.export_button,

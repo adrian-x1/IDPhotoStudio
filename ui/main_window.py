@@ -623,7 +623,6 @@ class MainWindow(QMainWindow):
 
         self.print_button = QPushButton("打印")
         self.print_button.setAccessibleName("打印")
-        self.print_button.setProperty("variant", "primary")
         self.print_button.setMinimumHeight(36)
         header_layout.addWidget(
             self.print_button, 0, Qt.AlignmentFlag.AlignVCenter
@@ -2136,6 +2135,18 @@ class MainWindow(QMainWindow):
         self.advanced_export_action.setEnabled(photo_enabled)
         self.export_button.setEnabled(photo_enabled or sheet_enabled)
         self.print_button.setEnabled(sheet_enabled)
+        # One gold button at a time, on the next step: import while there is
+        # no photo, print once there is a sheet to print.
+        self._set_style_property(
+            self.import_button,
+            "variant",
+            "primary" if self._original_source_image is None else None,
+        )
+        self._set_style_property(
+            self.print_button,
+            "variant",
+            "primary" if sheet_enabled else None,
+        )
 
     def _set_count(self, count: int | None) -> None:
         if count is None:
