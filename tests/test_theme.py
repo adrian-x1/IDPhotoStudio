@@ -169,7 +169,10 @@ class ThemeTests(unittest.TestCase):
         start = stylesheet.index(selector)
         block = stylesheet[start : stylesheet.index("}", start)]
 
-        self.assertIn(f'border: 1px solid {theme.COLORS["primary"]}', block)
+        # The liquid-glass thumb marks the selection; a filled or outlined
+        # segment underneath would show through the clear glass.
+        self.assertIn("background: transparent", block)
+        self.assertIn("border: 1px solid transparent", block)
         for object_name in (
             "backgroundOriginal",
             "backgroundWhite",

@@ -95,6 +95,7 @@ from core.metrics import pose_warnings
 from core.units import px_to_mm
 from ui.crop_view import CropView
 from ui.export_dialog import AdvancedExportDialog
+from ui.liquid_glass import LiquidGlassSegmentedControl
 from ui.matting_worker import MattingWorker
 from ui.printing import PrintOutcome, print_sheet
 from ui.theme import (
@@ -282,6 +283,8 @@ class SegmentRadioButton(QRadioButton):
     RADIUS = 6.0
     PADDING_PX = 8
     MIN_HEIGHT_PX = 30
+    # How much a label swells under the glass, as if seen through a lens.
+    LENS_MAGNIFICATION = 0.07
 
     def __init__(self, text: str) -> None:
         super().__init__(text)
@@ -310,6 +313,10 @@ class SegmentRadioButton(QRadioButton):
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        glass = self.parentWidget()
+        if isinstance(glass, LiquidGlassSegmentedControl):
+            self._paint_on_glass(painter, glass)
+            return
         box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
 
         if not self.isEnabled():
@@ -340,6 +347,48 @@ class SegmentRadioButton(QRadioButton):
         )
         painter.setFont(font)
         painter.setPen(text_color)
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+
+    def _paint_on_glass(
+        self,
+        painter: QPainter,
+        glass: LiquidGlassSegmentedControl,
+    ) -> None:
+        """Paint the label only; the glass thumb underneath shows selection.
+
+        The label follows the thumb rather than the checked state, so it
+        lights up and swells as the glass slides or is dragged over it.
+        """
+        coverage = glass.coverage(self)
+        if not self.isEnabled():
+            text_color = QColor(COLORS["disabled_text"])
+        else:
+            light = max(coverage, 0.5 if self.underMouse() else 0.0)
+            muted = QColor(COLORS["muted_text"])
+            bright = QColor(COLORS["text"])
+            text_color = QColor.fromRgbF(
+                muted.redF() + (bright.redF() - muted.redF()) * light,
+                muted.greenF() + (bright.greenF() - muted.greenF()) * light,
+                muted.blueF() + (bright.blueF() - muted.blueF()) * light,
+            )
+
+        if self.hasFocus() and self.isEnabled():
+            ring = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QColor(COLORS["focus"]))
+            painter.drawRoundedRect(ring, ring.height() / 2, ring.height() / 2)
+
+        font = self.font()
+        font.setWeight(
+            QFont.Weight.DemiBold if coverage > 0.5 else QFont.Weight.Medium
+        )
+        painter.setFont(font)
+        painter.setPen(text_color)
+        center = QRectF(self.rect()).center()
+        scale = 1.0 + self.LENS_MAGNIFICATION * coverage
+        painter.translate(center)
+        painter.scale(scale, scale)
+        painter.translate(-center)
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
 
 
@@ -697,7 +746,7 @@ class MainWindow(QMainWindow):
             self.background_group.addButton(radio)
         self.original_background_radio.setChecked(True)
 
-        self.background_selector = QFrame()
+        self.background_selector = LiquidGlassSegmentedControl()
         self.background_selector.setObjectName("backgroundSelector")
         self.background_selector.setProperty("segmentedControl", True)
         background_layout = QHBoxLayout(self.background_selector)
@@ -705,6 +754,9 @@ class MainWindow(QMainWindow):
         background_layout.setSpacing(0)
         for radio, _ in background_radios:
             background_layout.addWidget(radio, 1)
+        self.background_selector.set_buttons(
+            [radio for radio, _ in background_radios]
+        )
         parameter_rows.addWidget(self.background_selector)
         parameter_rows.addSpacing(8)
 
@@ -827,7 +879,7 @@ class MainWindow(QMainWindow):
         photo_rotation_layout.addWidget(self.photo_rotation_divider)
         photo_rotation_layout.addWidget(self.rotate_photo_right_button)
 
-        self.crop_orientation_control = QFrame()
+        self.crop_orientation_control = LiquidGlassSegmentedControl()
         self.crop_orientation_control.setProperty("segmentedControl", True)
         self.crop_orientation_control.setAccessibleName("裁剪框方向")
         # 107 rather than 106 so the two segments split the inner width evenly
@@ -863,6 +915,9 @@ class MainWindow(QMainWindow):
         crop_orientation_layout.addWidget(self.portrait_crop_radio)
         crop_orientation_layout.addWidget(self.crop_orientation_divider)
         crop_orientation_layout.addWidget(self.landscape_crop_radio)
+        self.crop_orientation_control.set_buttons(
+            (self.portrait_crop_radio, self.landscape_crop_radio)
+        )
 
         crop_header_actions = QWidget()
         crop_header_layout = QHBoxLayout(crop_header_actions)

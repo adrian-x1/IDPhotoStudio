@@ -300,10 +300,12 @@ QPushButton[variant="quiet"]:pressed {{
     border-color: transparent;
 }}
 
+/* Capsules, matching the liquid-glass selectors, which paint their own
+   track; for those only the box metrics below still apply. */
 QWidget[segmentedControl="true"] {{
     background: {COLORS["control"]};
     border: 1px solid {COLORS["border"]};
-    border-radius: 8px;
+    border-radius: 17px;
 }}
 
 /* Only the metrics live here.  SegmentRadioButton paints its own background,
@@ -324,7 +326,7 @@ QPushButton[segmentItem="true"] {{
     color: {COLORS["muted_text"]};
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: 15px;
     font-size: 11px;
     font-weight: 500;
     text-align: center;
@@ -358,6 +360,12 @@ QFrame[segmentDivider="true"] {{
     color: {COLORS["border"]};
     background: {COLORS["border"]};
     border: 0;
+}}
+
+/* A divider would show through the clear thumb as it slides past. */
+QFrame[liquidGlass="true"] QFrame[segmentDivider="true"] {{
+    color: transparent;
+    background: transparent;
 }}
 
 QPushButton:disabled {{
@@ -564,8 +572,9 @@ QDoubleSpinBox::down-arrow {{
     height: 5px;
 }}
 
-/* The background choices sit inside the same segmented container as the
-   crop orientation toggle, so the two read as one family of control. */
+/* The background choices ride the same liquid-glass track as the crop
+   orientation toggle.  The glass thumb marks the selection, so the segments
+   themselves stay clear; only their labels respond. */
 QRadioButton[segment="true"] {{
     min-height: 30px;
     padding: 0 9px;
@@ -573,19 +582,18 @@ QRadioButton[segment="true"] {{
     color: {COLORS["muted_text"]};
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: 15px;
     font-size: 11px;
 }}
 
 QRadioButton[segment="true"]:hover {{
     color: {COLORS["text"]};
-    background: {COLORS["control_hover"]};
 }}
 
 QRadioButton[segment="true"]:checked {{
     color: {COLORS["text"]};
-    background: rgba(232, 176, 75, 31);
-    border: 1px solid {COLORS["primary"]};
+    background: transparent;
+    border: 1px solid transparent;
 }}
 
 QRadioButton#backgroundOriginal::indicator {{
