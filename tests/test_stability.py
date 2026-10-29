@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 from PIL import Image, ImageOps
 
+from core.color import to_srgb
 from core.crop import TargetSize, calculate_crop_box
 from core.detect import detect_face
 from core.geometry import invert_affine, rotation_matrix
@@ -45,7 +46,7 @@ class StabilityIntegrationTests(unittest.TestCase):
     @staticmethod
     def _load_image(sample_path: Path) -> Image.Image:
         with Image.open(sample_path) as opened:
-            return ImageOps.exif_transpose(opened).convert("RGB")
+            return to_srgb(ImageOps.exif_transpose(opened))
 
     def _detect(self, image: Image.Image, sample: str, variant: str):
         detection = detect_face(np.asarray(image))

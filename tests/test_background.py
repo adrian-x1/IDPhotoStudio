@@ -1,9 +1,10 @@
 from pathlib import Path
 import unittest
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from core.background import is_white_backdrop
+from core.color import to_srgb
 
 
 class WhiteBackdropTests(unittest.TestCase):
@@ -80,7 +81,9 @@ class WhiteBackdropTests(unittest.TestCase):
         results = {}
         for sample_path in sample_paths:
             with Image.open(sample_path) as opened:
-                results[sample_path.name] = is_white_backdrop(opened)
+                results[sample_path.name] = is_white_backdrop(
+                    to_srgb(ImageOps.exif_transpose(opened))
+                )
 
         self.assertEqual(
             [name for name, is_white in results.items() if is_white],

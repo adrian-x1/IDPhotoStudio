@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from core.color import to_srgb
 from core.crop import TargetSize, calculate_crop_box
 from core.detect import detect_face
 from core.landmarks import NOSE_BRIDGE_POINTS, NOSE_WING_PAIRS, SYMMETRIC_PAIRS
@@ -205,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     for sample_path in sample_paths:
         with Image.open(sample_path) as source:
-            image = ImageOps.exif_transpose(source).convert("RGB")
+            image = to_srgb(ImageOps.exif_transpose(source))
 
         detections = []
         for variant_name, variant_image, scale in perturbation_variants(image):

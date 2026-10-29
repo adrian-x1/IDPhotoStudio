@@ -50,6 +50,7 @@ from core.crop import (
     TargetSize,
     calculate_crop_box,
 )
+from core.color import to_srgb
 from core.detect import FaceDetectionResult
 from core.layout import (
     CUSTOM_SIZE_MAX_MM,
@@ -982,6 +983,14 @@ class MainWindowTests(unittest.TestCase):
                 "35x50mm_4R.pdf",
             ],
         )
+
+    def test_imported_photo_is_converted_to_srgb(self) -> None:
+        with patch("ui.main_window.to_srgb", wraps=to_srgb) as convert:
+            self.assertTrue(self.load_portrait())
+
+        convert.assert_called_once()
+        self.assertEqual(self.window.source_image.mode, "RGB")
+        self.assertNotIn("icc_profile", self.window.source_image.info)
 
     def test_custom_pixel_size_is_its_own_spec_option(self) -> None:
         combo = self.window.spec_combo

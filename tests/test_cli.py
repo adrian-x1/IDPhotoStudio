@@ -42,6 +42,10 @@ class CommandLinePipelineTests(unittest.TestCase):
             with (
                 patch("idphoto_cli.detect_face", return_value=detection) as detect_face,
                 patch(
+                    "idphoto_cli.to_srgb",
+                    wraps=idphoto_cli.to_srgb,
+                ) as to_srgb,
+                patch(
                     "idphoto_cli.replace_background",
                     side_effect=lambda image, background: image.convert("RGB"),
                 ) as replace_background,
@@ -60,6 +64,7 @@ class CommandLinePipelineTests(unittest.TestCase):
                 self.assertAlmostEqual(sheet.info["dpi"][0], 300, delta=0.1)
                 self.assertAlmostEqual(sheet.info["dpi"][1], 300, delta=0.1)
 
+        to_srgb.assert_called_once()
         detected_image = detect_face.call_args.args[0]
         self.assertEqual(detected_image.shape, (1200, 1000, 3))
         self.assertEqual(replace_background.call_args.args[1], "蓝")

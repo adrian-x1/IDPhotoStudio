@@ -14,6 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from core.color import to_srgb
 from core.crop import EYE_LINE, H, Point
 from core.detect import detect_face
 from core.geometry import apply_affine, rotation_matrix
@@ -101,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     uncorrected_offsets: list[float] = []
     for sample_path in _sample_paths(sample_directory):
         with Image.open(sample_path) as source:
-            image = ImageOps.exif_transpose(source).convert("RGB")
+            image = to_srgb(ImageOps.exif_transpose(source))
         detection = detect_face(np.asarray(image))
         if detection is None:
             print(f"skip {sample_path.name}: no face detected")

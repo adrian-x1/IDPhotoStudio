@@ -62,6 +62,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import background
+from core.color import to_srgb
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -1390,7 +1391,7 @@ class MainWindow(QMainWindow):
         self._invalidate_crop_revision()
         try:
             with Image.open(path) as opened:
-                source = ImageOps.exif_transpose(opened).convert("RGB")
+                source = to_srgb(ImageOps.exif_transpose(opened))
         except (FileNotFoundError, OSError, ValueError) as error:
             self._reset_to_empty_state(f"无法读取照片：{error}")
             return False

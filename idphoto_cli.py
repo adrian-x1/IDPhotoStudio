@@ -8,6 +8,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageOps
 
+from core.color import to_srgb
 from core.crop import TargetSize, calculate_crop_box, integer_crop_bounds
 from core.detect import detect_face
 from core.export import export_png, resample_to_dpi
@@ -46,7 +47,7 @@ def build_sheet(
 
     input_path = Path(input_path)
     with Image.open(input_path) as source:
-        image = ImageOps.exif_transpose(source).convert("RGB")
+        image = to_srgb(ImageOps.exif_transpose(source))
 
     detection = detect_face(np.asarray(image))
     if detection is None:

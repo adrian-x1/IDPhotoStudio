@@ -15,6 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from core.color import to_srgb
 from core.crop import Point, TargetSize, calculate_crop_box
 from core.detect import detect_face, eyelid_centers
 from core.metrics import (
@@ -170,7 +171,7 @@ def build_overlay(
 
     input_path = Path(input_path)
     with Image.open(input_path) as source:
-        image = ImageOps.exif_transpose(source).convert("RGB")
+        image = to_srgb(ImageOps.exif_transpose(source))
 
     detection = detect_face(np.asarray(image))
     if detection is None:

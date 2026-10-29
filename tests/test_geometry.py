@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 from PIL import Image, ImageOps
 
+from core.color import to_srgb
 from core.crop import (
     CropBox,
     FaceGeometry,
@@ -37,7 +38,7 @@ def _measure_private_sample_alignment(sample_paths: list[Path]):
     measurements = []
     for sample_path in sample_paths:
         with Image.open(sample_path) as opened:
-            image = ImageOps.exif_transpose(opened).convert("RGB")
+            image = to_srgb(ImageOps.exif_transpose(opened))
 
         detection_before = detect_face(np.asarray(image))
         if detection_before is None or detection_before.landmarks is None:
