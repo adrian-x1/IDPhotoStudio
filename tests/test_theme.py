@@ -202,7 +202,7 @@ class ThemeTests(unittest.TestCase):
                 spec.loader.exec_module(bundled_theme)
 
             self.assertEqual(bundled_theme._ICON_DIR, bundled_icon_dir)
-            self.assertEqual(len(bundled_theme.CONTROL_ICON_PATHS), 9)
+            self.assertEqual(len(bundled_theme.CONTROL_ICON_PATHS), 11)
             for path in bundled_theme.CONTROL_ICON_PATHS.values():
                 with self.subTest(icon=path.name):
                     self.assertTrue(path.is_file())

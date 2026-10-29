@@ -166,6 +166,41 @@ class CropViewTests(unittest.TestCase):
         self.assertEqual(self.view.crop_box, self.auto_box)
         self.assertEqual(finished.count(), 1)
 
+    def test_restored_content_shows_its_box_but_resets_to_the_automatic_one(
+        self,
+    ) -> None:
+        manual_box = CropBox(250, 260, 650, 820)
+        changed = QSignalSpy(self.view.cropBoxChanged)
+
+        self.view.set_content(
+            self.image,
+            self.auto_box,
+            5 / 7,
+            target_size=self.target,
+            crop_box=manual_box,
+        )
+        self.assertEqual(self.view.crop_box, manual_box)
+        self.assertEqual(changed.count(), 0)
+
+        self.view.reset_to_auto()
+        self.assertEqual(self.view.crop_box, self.auto_box)
+
+        with self.assertRaises(ValueError):
+            self.view.set_content(
+                self.image,
+                self.auto_box,
+                5 / 7,
+                crop_box=CropBox(250, 260, 650, 700),
+            )
+
+    def test_is_dragging_only_while_the_mouse_holds_the_box(self) -> None:
+        start = self.image_point(400, 480)
+        self.assertFalse(self.view.is_dragging)
+        QTest.mousePress(self.view, Qt.MouseButton.LeftButton, pos=start)
+        self.assertTrue(self.view.is_dragging)
+        QTest.mouseRelease(self.view, Qt.MouseButton.LeftButton, pos=start)
+        self.assertFalse(self.view.is_dragging)
+
     def test_new_content_replaces_ratio_and_automatic_box(self) -> None:
         new_box = CropBox(100, 100, 500, 700)
 

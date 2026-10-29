@@ -29,12 +29,14 @@ from PySide6.QtGui import (
     QFocusEvent,
     QFontMetrics,
     QIcon,
+    QKeySequence,
     QLinearGradient,
     QPainter,
     QPaintEvent,
     QPainterPath,
     QPixmap,
     QResizeEvent,
+    QUndoStack,
     QValidator,
 )
 from PySide6.QtWidgets import (
@@ -94,6 +96,7 @@ from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
 from core.units import px_to_mm
 from ui.crop_view import CropView
+from ui.edit_history import EditCommand, EditState
 from ui.export_dialog import AdvancedExportDialog
 from ui.liquid_glass import LiquidGlassSegmentedControl
 from ui.matting_worker import MattingWorker
@@ -123,6 +126,9 @@ CUSTOM_SIZE_PLACEHOLDER = "--"
 CUSTOM_SIZE_ENTRY_MAX = 9999.0
 EMPTY_COUNT_TEXT = "共 — 张"
 DEFAULT_SPACING_MM = 1.0
+# Each step references the photo it applies to, but importing clears the
+# history, so this bounds bookkeeping rather than memory.
+UNDO_LIMIT = 50
 SUPPORTED_IMAGE_SUFFIXES = (
     ".jpg",
     ".jpeg",
@@ -569,6 +575,14 @@ class MainWindow(QMainWindow):
         self._layout_refine_timer.setSingleShot(True)
         self._layout_refine_timer.setInterval(250)
         self._layout_refine_timer.timeout.connect(self._refine_layout_preview)
+        self.undo_stack = QUndoStack(self)
+        self.undo_stack.setUndoLimit(UNDO_LIMIT)
+        # Set while a recorded state is being put back, so the handlers the
+        # restored widgets trigger neither redo their work nor record a step.
+        self._restoring_history = False
+        # Set while the program changes something on its own, which is not a
+        # step the user should have to undo.
+        self._suspend_history = False
 
         application = QApplication.instance()
         if isinstance(application, QApplication):
@@ -584,6 +598,7 @@ class MainWindow(QMainWindow):
         self.resize(1200, 760)
         self._build_ui()
         self._connect_signals()
+        self._recorded_state = self._capture_state()
         # macOS keeps buttons and combo boxes out of the tab chain, so Qt would
         # hand the opening focus to the first text field -- the gap spin box --
         # and ring it in accent yellow as if it were asking to be changed.
@@ -610,6 +625,32 @@ class MainWindow(QMainWindow):
         app_title.setAccessibleName(APP_NAME)
         header_layout.addWidget(app_title)
         header_layout.addStretch(1)
+
+        self.undo_action = QAction("撤销", self)
+        self.undo_action.setShortcuts(QKeySequence.StandardKey.Undo)
+        self.redo_action = QAction("重做", self)
+        self.redo_action.setShortcuts(QKeySequence.StandardKey.Redo)
+        for action in (self.undo_action, self.redo_action):
+            action.setEnabled(False)
+            self.addAction(action)
+
+        self.history_buttons = QWidget()
+        history_layout = QHBoxLayout(self.history_buttons)
+        history_layout.setContentsMargins(0, 0, 0, 0)
+        history_layout.setSpacing(2)
+        self.undo_button = self._history_button("undo", "撤销")
+        self.redo_button = self._history_button("redo", "重做")
+        history_layout.addWidget(self.undo_button)
+        history_layout.addWidget(self.redo_button)
+        header_layout.addWidget(
+            self.history_buttons, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.history_separator = QFrame()
+        self.history_separator.setObjectName("outputSeparator")
+        self.history_separator.setFrameShape(QFrame.Shape.VLine)
+        self.history_separator.setContentsMargins(4, 0, 4, 0)
+        header_layout.addWidget(self.history_separator)
 
         self.import_button = QPushButton("导入")
         self.import_button.setMinimumHeight(36)
@@ -1099,6 +1140,20 @@ class MainWindow(QMainWindow):
         row.setVisible(False)
         return row, spinboxes[0], spinboxes[1]
 
+    @staticmethod
+    def _history_button(icon: str, accessible_name: str) -> QPushButton:
+        button = QPushButton("")
+        button.setProperty("variant", "quiet")
+        button.setIcon(QIcon(str(CONTROL_ICON_PATHS[icon])))
+        button.setIconSize(QSize(16, 16))
+        button.setAccessibleName(accessible_name)
+        button.setFixedSize(32, 32)
+        # Taking focus would pull it off the crop view, whose arrow keys are
+        # the usual thing to undo.
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setEnabled(False)
+        return button
+
     def _reset_gap(self) -> None:
         """Restore photo spacing alone; valueChanged refreshes the layout."""
         self.gap_spin.reset_to_default()
@@ -1114,6 +1169,7 @@ class MainWindow(QMainWindow):
             return
         self._invalidate_crop_revision()
         self._reset_to_empty_state("已清除照片")
+        self._record_edit("清除照片")
 
     def _connect_signals(self) -> None:
         self.import_button.clicked.connect(self._choose_image)
@@ -1169,8 +1225,8 @@ class MainWindow(QMainWindow):
         self.custom_pixel_height_spin.editingFinished.connect(
             self._on_custom_pixel_height_committed
         )
-        self.gap_spin.valueChanged.connect(self._refresh_layout)
-        self.margin_spin.valueChanged.connect(self._refresh_layout)
+        self.gap_spin.valueChanged.connect(self._on_gap_changed)
+        self.margin_spin.valueChanged.connect(self._on_margin_changed)
         self.cut_lines_check.toggled.connect(self._on_cut_lines_toggled)
         for radio in (
             self.original_background_radio,
@@ -1179,6 +1235,18 @@ class MainWindow(QMainWindow):
             self.red_background_radio,
         ):
             radio.toggled.connect(self._on_background_toggled)
+        self.undo_action.triggered.connect(self._undo)
+        self.redo_action.triggered.connect(self._redo)
+        self.undo_button.clicked.connect(self.undo_action.trigger)
+        self.redo_button.clicked.connect(self.redo_action.trigger)
+        for signal in (
+            self.undo_stack.canUndoChanged,
+            self.undo_stack.canRedoChanged,
+            self.undo_stack.undoTextChanged,
+            self.undo_stack.redoTextChanged,
+        ):
+            signal.connect(self._refresh_history_controls)
+        self._refresh_history_controls()
 
     def _choose_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1444,6 +1512,15 @@ class MainWindow(QMainWindow):
 
     def load_image(self, path: str | Path) -> bool:
         """Load one image and update the three panes; return whether crop succeeded."""
+        try:
+            return self._load_image(path)
+        finally:
+            # A new photo is a new document; the old one's steps no longer
+            # apply, and keeping them would keep the old photo in memory.
+            self.undo_stack.clear()
+            self._recorded_state = self._capture_state()
+
+    def _load_image(self, path: str | Path) -> bool:
         self._invalidate_crop_revision()
         try:
             with Image.open(path) as opened:
@@ -1583,9 +1660,9 @@ class MainWindow(QMainWindow):
         self._refresh_crop(layout_resample=layout_resample)
 
     def _on_spec_changed(self) -> None:
-        spec = self.spec_combo.currentText()
-        self.custom_size_row.setVisible(spec == CUSTOM_SPEC_LABEL)
-        self.custom_pixel_row.setVisible(spec == CUSTOM_PIXEL_SPEC_LABEL)
+        if self._restoring_history:
+            return
+        self._sync_custom_size_rows()
         self._refresh_crop_orientation_controls()
         self._refresh_warning_banner()
         if self.source_image is not None:
@@ -1596,6 +1673,12 @@ class MainWindow(QMainWindow):
             else:
                 self._refresh_crop(layout_resample=Image.Resampling.BOX)
             self._layout_refine_timer.start()
+        self._record_edit("规格")
+
+    def _sync_custom_size_rows(self) -> None:
+        spec = self.spec_combo.currentText()
+        self.custom_size_row.setVisible(spec == CUSTOM_SPEC_LABEL)
+        self.custom_pixel_row.setVisible(spec == CUSTOM_PIXEL_SPEC_LABEL)
 
     def _on_custom_width_committed(self) -> None:
         self._commit_custom_dimension(
@@ -1672,6 +1755,7 @@ class MainWindow(QMainWindow):
                 self._refresh_current_detection()
             else:
                 self._refresh_crop()
+        self._record_edit("自定义尺寸")
 
     @staticmethod
     def _set_spinbox_invalid(spinbox: QDoubleSpinBox, invalid: bool) -> None:
@@ -1699,6 +1783,7 @@ class MainWindow(QMainWindow):
         self.source_image = self._original_source_image
         self.crop_view.set_image(self.source_image)
         self._detect_current_face_and_refresh()
+        self._record_edit("重置")
 
     def _rotate_photo(self, quarter_delta: int) -> None:
         if self._original_source_image is None:
@@ -1713,9 +1798,10 @@ class MainWindow(QMainWindow):
         )
         self.crop_view.set_image(self.source_image)
         self._detect_current_face_and_refresh()
+        self._record_edit("旋转")
 
     def _on_crop_orientation_toggled(self, checked: bool) -> None:
-        if not checked or self.source_image is None:
+        if not checked or self.source_image is None or self._restoring_history:
             return
         landscape = self.landscape_crop_radio.isChecked()
         if landscape == self._crop_orientation_landscape:
@@ -1725,12 +1811,15 @@ class MainWindow(QMainWindow):
             self._refresh_current_detection()
         else:
             self._refresh_crop()
+        self._record_edit("裁剪方向")
 
     def _refresh_crop(
         self,
         *,
         layout_resample: Image.Resampling = Image.Resampling.LANCZOS,
+        crop_box: CropBox | None = None,
     ) -> None:
+        """Recrop the photo, at ``crop_box`` if given, else automatically."""
         if self.source_image is None:
             return
         self._invalidate_crop_revision()
@@ -1761,7 +1850,7 @@ class MainWindow(QMainWindow):
                 self.source_image.height,
                 target,
             )
-            box = result.box
+            automatic_box = result.box
             self._crop_space_warning = (
                 "原图裁剪空间不足，建议重拍留多点余量"
                 if result.insufficient_space
@@ -1770,7 +1859,7 @@ class MainWindow(QMainWindow):
             self._crop_mode_note = ""
             self._refresh_reset_availability(face_detected=True)
         else:
-            box = self._centered_manual_box(aspect_ratio)
+            automatic_box = self._centered_manual_box(aspect_ratio)
             self._input_warnings = []
             self._crop_space_warning = ""
             self._crop_mode_note = "未检测到人脸，已进入手动裁剪模式"
@@ -1778,10 +1867,12 @@ class MainWindow(QMainWindow):
 
         self.crop_view.set_content(
             self.source_image,
-            box,
+            automatic_box,
             aspect_ratio,
             target_size=target,
+            crop_box=crop_box,
         )
+        box = crop_box or automatic_box
         self._set_cropped_original(box)
         self._update_crop_warning(box, target)
         self._apply_background_selection(layout_resample=layout_resample)
@@ -1860,6 +1951,163 @@ class MainWindow(QMainWindow):
             self._set_status("保持原底，未执行抠图")
         else:
             self._request_matting()
+        # Wheel and arrow-key steps each finish an interaction; a burst of
+        # them is one adjustment to undo.
+        self._record_edit("裁剪框", merge_key="crop")
+
+    def _capture_state(self) -> EditState:
+        return EditState(
+            source=self._original_source_image,
+            detection=self._face_detection,
+            backdrop_is_white=self._original_backdrop_is_white,
+            rotation_quarters=self._photo_rotation_quarters,
+            landscape=self._crop_orientation_landscape,
+            spec=self.spec_combo.currentText(),
+            custom_mm=(self._custom_width_mm, self._custom_height_mm),
+            custom_px=(self._custom_width_px, self._custom_height_px),
+            crop_box=self.crop_view.crop_box,
+            background=self._selected_background(),
+            gap=self.gap_spin.value(),
+            margin=self.margin_spin.value(),
+            cut_lines=self.cut_lines_check.isChecked(),
+            cut_lines_overridden=self._cut_lines_user_overridden,
+        )
+
+    def _record_edit(self, text: str, *, merge_key: str | None = None) -> None:
+        """Make the change just applied one undoable step."""
+        if self._restoring_history or self._suspend_history:
+            return
+        state = self._capture_state()
+        if state == self._recorded_state:
+            return
+        self.undo_stack.push(
+            EditCommand(
+                text,
+                self._recorded_state,
+                state,
+                self._restore_edit_state,
+                merge_key=merge_key,
+            )
+        )
+        self._recorded_state = state
+
+    def _undo(self) -> None:
+        # Restoring mid-drag would yank the box out from under the mouse.
+        if not self.crop_view.is_dragging:
+            self.undo_stack.undo()
+
+    def _redo(self) -> None:
+        if not self.crop_view.is_dragging:
+            self.undo_stack.redo()
+
+    def _refresh_history_controls(self) -> None:
+        for action, button, verb, available, step in (
+            (
+                self.undo_action,
+                self.undo_button,
+                "撤销",
+                self.undo_stack.canUndo(),
+                self.undo_stack.undoText(),
+            ),
+            (
+                self.redo_action,
+                self.redo_button,
+                "重做",
+                self.undo_stack.canRedo(),
+                self.undo_stack.redoText(),
+            ),
+        ):
+            label = f"{verb} {step}" if step else verb
+            shortcut = action.shortcut().toString(
+                QKeySequence.SequenceFormat.NativeText
+            )
+            action.setText(label)
+            action.setEnabled(available)
+            button.setEnabled(available)
+            button.setToolTip(f"{label}（{shortcut}）")
+
+    def _restore_edit_state(self, state: EditState) -> None:
+        """Put a recorded state back, recropping only when the crop differs.
+
+        Undoing a background, spacing or cut-line change keeps the crop and
+        so the cached matting; anything that moves the crop rebuilds it with
+        the recorded box rather than the automatic one.
+        """
+        recrop = not state.same_geometry(self._recorded_state)
+        self._recorded_state = state
+        self._restoring_history = True
+        try:
+            if state.source is None:
+                if self._original_source_image is not None:
+                    self._invalidate_crop_revision()
+                    self._reset_to_empty_state("已清除照片")
+            else:
+                self._original_source_image = state.source
+                self._original_backdrop_is_white = state.backdrop_is_white
+                self._face_detection = state.detection
+                self.face_count = (
+                    0 if state.detection is None else state.detection.face_count
+                )
+                self._photo_rotation_quarters = state.rotation_quarters
+                self._crop_orientation_landscape = state.landscape
+                self.source_image = _rotate_image_clockwise(
+                    state.source,
+                    state.rotation_quarters,
+                )
+
+            self.spec_combo.setCurrentText(state.spec)
+            self._sync_custom_size_rows()
+            self._custom_width_mm, self._custom_height_mm = state.custom_mm
+            self._custom_width_px, self._custom_height_px = state.custom_px
+            for spinbox, value in (
+                (self.custom_width_spin, state.custom_mm[0]),
+                (self.custom_height_spin, state.custom_mm[1]),
+                (self.custom_pixel_width_spin, state.custom_px[0]),
+                (self.custom_pixel_height_spin, state.custom_px[1]),
+            ):
+                spinbox.setValue(value or 0.0)
+                self._set_spinbox_invalid(spinbox, False)
+            self._custom_width_error = self._custom_height_error = ""
+            self._custom_pixel_width_error = ""
+            self._custom_pixel_height_error = ""
+            self._custom_size_error = self._custom_pixel_size_error = ""
+
+            self.gap_spin.setValue(state.gap)
+            self.margin_spin.setValue(state.margin)
+            # Through setChecked rather than with signals blocked: the glass
+            # selectors follow their buttons' toggled signal.
+            self._background_radio(state.background).setChecked(True)
+            self.cut_lines_check.setChecked(state.cut_lines)
+            self._cut_lines_user_overridden = state.cut_lines_overridden
+            (
+                self.landscape_crop_radio
+                if state.landscape
+                else self.portrait_crop_radio
+            ).setChecked(True)
+            self._set_rotation_controls_enabled(state.source is not None)
+        finally:
+            self._restoring_history = False
+
+        self._update_background_warning()
+        if state.source is None:
+            return
+        if recrop:
+            if state.detection is None:
+                self.face = None
+                self._input_warnings = []
+            else:
+                self.face = state.detection.geometry
+            self._refresh_crop(crop_box=state.crop_box)
+        elif self.cropped_original is not None:
+            self._apply_background_selection()
+
+    def _background_radio(self, background: str) -> QRadioButton:
+        return {
+            ORIGINAL_BACKGROUND: self.original_background_radio,
+            "白": self.white_background_radio,
+            "蓝": self.blue_background_radio,
+            "红": self.red_background_radio,
+        }[background]
 
     def _is_custom_spec(self) -> bool:
         return self.spec_combo.currentText() in (
@@ -1918,13 +2166,16 @@ class MainWindow(QMainWindow):
         self.status_label.setText("请填写自定义宽高")
 
     def _on_background_toggled(self, checked: bool) -> None:
-        if not checked:
+        if not checked or self._restoring_history:
             return
         self._update_background_warning()
         if self.source_image is not None and not self._cut_lines_user_overridden:
             self._apply_auto_cut_lines()
         if self.cropped_original is not None:
             self._apply_background_selection()
+        # Taken after the automatic cut-line change above, so both undo
+        # together as the one step the user took.
+        self._record_edit("底色")
 
     def _auto_cut_lines_enabled(self) -> bool:
         selected = self._selected_background()
@@ -1942,9 +2193,26 @@ class MainWindow(QMainWindow):
             self._applying_auto_cut_lines = False
 
     def _on_cut_lines_toggled(self) -> None:
-        if not self._applying_auto_cut_lines:
-            self._cut_lines_user_overridden = True
+        if self._restoring_history:
+            return
+        if self._applying_auto_cut_lines:
+            self._refresh_layout()
+            return
+        self._cut_lines_user_overridden = True
         self._refresh_layout()
+        self._record_edit("裁剪线")
+
+    def _on_gap_changed(self) -> None:
+        if self._restoring_history:
+            return
+        self._refresh_layout()
+        self._record_edit("间距", merge_key="gap")
+
+    def _on_margin_changed(self) -> None:
+        if self._restoring_history:
+            return
+        self._refresh_layout()
+        self._record_edit("边距", merge_key="margin")
 
     def _selected_background(self) -> str:
         if self.white_background_radio.isChecked():
@@ -2063,7 +2331,12 @@ class MainWindow(QMainWindow):
         if revision == self._crop_revision:
             self._pending_matting = None
             if self._selected_background() != ORIGINAL_BACKGROUND:
-                self.original_background_radio.setChecked(True)
+                self._suspend_history = True
+                try:
+                    self.original_background_radio.setChecked(True)
+                finally:
+                    self._suspend_history = False
+                self._recorded_state = self._capture_state()
                 self.status_label.setText(
                     f"抠图失败：{message}；已恢复保持原底，可重新选择底色重试"
                 )

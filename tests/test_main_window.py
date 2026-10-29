@@ -2452,6 +2452,8 @@ class MainWindowTests(unittest.TestCase):
             header_widgets,
             [
                 title,
+                self.window.history_buttons,
+                self.window.history_separator,
                 self.window.import_button,
                 self.window.export_button,
                 separator,
@@ -2968,6 +2970,255 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(shadow.offset().x(), 0.0)
         self.assertEqual(shadow.offset().y(), 3.0)
         self.assertAlmostEqual(shadow.color().alphaF(), 0.45, places=2)
+
+    def drag_crop_box(self, offset: QPointF) -> CropBox:
+        crop_rect = self.window.crop_view._crop_rect_widget()
+        start = crop_rect.center().toPoint()
+        end = (crop_rect.center() + offset).toPoint()
+        QTest.mousePress(
+            self.window.crop_view, Qt.MouseButton.LeftButton, pos=start
+        )
+        QTest.mouseMove(self.window.crop_view, end)
+        QTest.mouseRelease(
+            self.window.crop_view, Qt.MouseButton.LeftButton, pos=end
+        )
+        self.app.processEvents()
+        return self.window.crop_view.crop_box
+
+    def press_undo(self, widget=None) -> None:
+        QTest.keyClick(
+            widget or self.window.crop_view,
+            Qt.Key.Key_Z,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        self.app.processEvents()
+
+    def press_redo(self) -> None:
+        QTest.keyClick(
+            self.window.crop_view,
+            Qt.Key.Key_Z,
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.ShiftModifier,
+        )
+        self.app.processEvents()
+
+    def test_crop_drag_undoes_and_redoes_from_the_keyboard(self) -> None:
+        self.assertTrue(self.load_portrait())
+        automatic = self.window.crop_view.crop_box
+        dragged = self.drag_crop_box(QPointF(12, 12))
+        self.assertNotEqual(dragged, automatic)
+
+        self.press_undo()
+        self.assertEqual(self.window.crop_view.crop_box, automatic)
+        self.assertEqual(
+            self.window.cropped_original.size,
+            self.window.crop_view.crop_pixel_size,
+        )
+
+        self.press_redo()
+        self.assertEqual(self.window.crop_view.crop_box, dragged)
+        # The AI box stays the reset target after a restored manual box.
+        self.assertEqual(self.window.crop_view._automatic_box, automatic)
+
+    def test_history_buttons_follow_the_stack_and_name_the_step(self) -> None:
+        self.assertFalse(self.window.undo_button.isEnabled())
+        self.assertFalse(self.window.redo_button.isEnabled())
+        self.assertTrue(self.load_portrait())
+        automatic = self.window.crop_view.crop_box
+        self.drag_crop_box(QPointF(12, 12))
+
+        self.assertTrue(self.window.undo_button.isEnabled())
+        self.assertIn("撤销 裁剪框", self.window.undo_button.toolTip())
+        QTest.mouseClick(self.window.undo_button, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+
+        self.assertEqual(self.window.crop_view.crop_box, automatic)
+        self.assertFalse(self.window.undo_button.isEnabled())
+        self.assertTrue(self.window.redo_button.isEnabled())
+        self.assertIn("重做 裁剪框", self.window.redo_button.toolTip())
+        self.assertTrue(self.window.crop_view.hasFocus())
+
+    def test_undoing_a_rotation_reuses_the_recorded_detection(self) -> None:
+        self.assertTrue(self.load_portrait())
+        automatic = self.window.crop_view.crop_box
+        with patch("ui.main_window.detect_face", return_value=None):
+            QTest.mouseClick(
+                self.window.rotate_photo_right_button,
+                Qt.MouseButton.LeftButton,
+            )
+        self.assertEqual(self.window._photo_rotation_quarters, 1)
+
+        with patch("ui.main_window.detect_face") as detect:
+            self.press_undo()
+        detect.assert_not_called()
+
+        self.assertEqual(self.window._photo_rotation_quarters, 0)
+        self.assertEqual(self.window.source_image.size, (1000, 1200))
+        self.assertEqual(self.window.crop_view.crop_box, automatic)
+        self.assertEqual(self.window.face, self.face)
+
+    def test_undoing_a_spec_change_brings_back_the_manual_crop(self) -> None:
+        self.assertTrue(self.load_portrait())
+        spec = self.window.spec_combo.currentText()
+        dragged = self.drag_crop_box(QPointF(12, 12))
+
+        self.window.spec_combo.setCurrentText("三寸")
+        self.app.processEvents()
+        self.assertNotEqual(self.window.crop_view.crop_box, dragged)
+
+        self.press_undo()
+        self.assertEqual(self.window.spec_combo.currentText(), spec)
+        self.assertEqual(self.window.crop_view.crop_box, dragged)
+
+    def test_undoing_a_background_change_reuses_the_matting(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.assertFalse(self.window.cut_lines_check.isChecked())
+
+        def transparent_foreground(image: Image.Image) -> Image.Image:
+            return Image.new("RGBA", image.size, (0, 0, 0, 0))
+
+        with patch(
+            "ui.matting_worker.extract_foreground",
+            side_effect=transparent_foreground,
+        ) as extract_foreground:
+            QTest.mouseClick(
+                self.window.white_background_radio, Qt.MouseButton.LeftButton
+            )
+            self.wait_until(lambda: not self.window.progress_bar.isVisible())
+            # White switches cut lines on by itself; both undo as one step.
+            self.assertTrue(self.window.cut_lines_check.isChecked())
+            QTest.mouseClick(
+                self.window.blue_background_radio, Qt.MouseButton.LeftButton
+            )
+            self.app.processEvents()
+
+            self.press_undo()
+            self.assertTrue(self.window.white_background_radio.isChecked())
+            self.assertTrue(self.window.cut_lines_check.isChecked())
+            self.assertEqual(
+                self.window.finished_photo.getpixel((0, 0)), (255, 255, 255)
+            )
+            self.wait_until(
+                lambda: self.window.background_selector.thumb_position == 1.0
+            )
+
+            self.press_undo()
+            self.assertTrue(self.window.original_background_radio.isChecked())
+            self.assertFalse(self.window.cut_lines_check.isChecked())
+            self.assertIs(
+                self.window.finished_photo, self.window.cropped_original
+            )
+            self.assertEqual(extract_foreground.call_count, 1)
+
+    def test_a_burst_of_arrow_key_nudges_undoes_as_one_step(self) -> None:
+        self.assertTrue(self.load_portrait())
+        automatic = self.window.crop_view.crop_box
+        self.window.crop_view.setFocus()
+        for _ in range(3):
+            QTest.keyClick(self.window.crop_view, Qt.Key.Key_Right)
+        self.app.processEvents()
+        self.assertEqual(
+            self.window.crop_view.crop_box.left, automatic.left + 3
+        )
+
+        self.assertEqual(self.window.undo_stack.count(), 1)
+        self.press_undo()
+        self.assertEqual(self.window.crop_view.crop_box, automatic)
+
+    def test_spin_box_steps_undo_as_one_step(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.window.gap_spin.setFocus()
+        for _ in range(3):
+            QTest.keyClick(self.window.gap_spin, Qt.Key.Key_Up)
+        self.assertEqual(self.window.gap_spin.value(), 2.5)
+        self.assertEqual(self.window.undo_stack.count(), 1)
+
+        self.window.crop_view.setFocus()
+        self.press_undo()
+        self.assertEqual(self.window.gap_spin.value(), DEFAULT_SPACING_MM)
+        self.assertEqual(self.window.count_label.text(), "共 12 张")
+
+    def test_undo_keys_inside_a_text_field_stay_with_the_field(self) -> None:
+        self.assertTrue(self.load_portrait())
+        dragged = self.drag_crop_box(QPointF(12, 12))
+        self.select_custom_spec()
+        self.click_size_field(self.window.custom_width_spin)
+        QTest.keyClicks(self.window.custom_width_spin, "30")
+        index = self.window.undo_stack.index()
+
+        self.press_undo(self.window.custom_width_spin)
+
+        self.assertEqual(self.window.undo_stack.index(), index)
+        self.assertEqual(self.window.spec_combo.currentText(), CUSTOM_SPEC_LABEL)
+        self.assertNotEqual(self.window.crop_view.crop_box, dragged)
+
+    def test_rejected_custom_sizes_are_not_recorded(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.select_custom_spec()
+        self.assertEqual(self.window.undo_stack.count(), 1)
+
+        self.type_into(self.window.custom_width_spin, "5")
+        self.assertTrue(self.window._custom_size_error)
+        self.assertEqual(self.window.undo_stack.count(), 1)
+
+        self.type_into(self.window.custom_width_spin, "30")
+        self.type_into(self.window.custom_height_spin, "40")
+        self.assertEqual(self.window.undo_stack.count(), 3)
+        self.window.crop_view.setFocus()
+        self.press_undo()
+        self.assertEqual(self.window._custom_height_mm, None)
+        self.assertEqual(self.window.custom_height_spin.text(), "")
+        self.assertIsNone(self.window.crop_view.crop_box)
+
+    def test_clearing_the_photo_can_be_undone(self) -> None:
+        self.assertTrue(self.load_portrait())
+        dragged = self.drag_crop_box(QPointF(12, 12))
+        QTest.mouseClick(
+            self.window.clear_photo_button, Qt.MouseButton.LeftButton
+        )
+        self.assertTrue(self.window.crop_view.pixmap().isNull())
+
+        self.press_undo()
+        self.assertEqual(self.window.crop_view.crop_box, dragged)
+        self.assertIsNotNone(self.window.sheet_image)
+        self.assertTrue(self.window.clear_photo_button.isEnabled())
+        self.assertTrue(self.window.rotate_photo_right_button.isEnabled())
+
+        self.press_redo()
+        self.assertTrue(self.window.crop_view.pixmap().isNull())
+        self.assertIsNone(self.window.sheet_image)
+        self.assertFalse(self.window.clear_photo_button.isEnabled())
+
+    def test_importing_a_photo_starts_a_fresh_history(self) -> None:
+        self.window.spec_combo.setCurrentText("三寸")
+        self.assertTrue(self.window.undo_button.isEnabled())
+
+        self.assertTrue(self.load_portrait())
+
+        self.assertFalse(self.window.undo_stack.canUndo())
+        self.assertFalse(self.window.undo_button.isEnabled())
+        self.drag_crop_box(QPointF(12, 12))
+        self.press_undo()
+        self.assertFalse(self.window.undo_stack.canUndo())
+        self.assertEqual(self.window.spec_combo.currentText(), "三寸")
+
+    def test_falling_back_after_a_matting_failure_is_not_a_step(self) -> None:
+        self.assertTrue(self.load_portrait())
+        with patch(
+            "ui.matting_worker.extract_foreground",
+            side_effect=RuntimeError("model failed"),
+        ):
+            QTest.mouseClick(
+                self.window.blue_background_radio, Qt.MouseButton.LeftButton
+            )
+            self.wait_until(self.window.original_background_radio.isChecked)
+            self.wait_until(lambda: not self.window.progress_bar.isVisible())
+
+        self.assertEqual(self.window.undo_stack.count(), 1)
+        self.assertEqual(self.window.undo_stack.undoText(), "底色")
+        self.drag_crop_box(QPointF(12, 12))
+        self.press_undo()
+        self.assertTrue(self.window.original_background_radio.isChecked())
 
 
 

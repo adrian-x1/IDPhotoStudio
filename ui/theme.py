@@ -69,6 +69,8 @@ CONTROL_ICON_PATHS = {
     "reset_spin": _ICON_DIR / "reset-spin.svg",
     "add_photo": _ICON_DIR / "add-photo.svg",
     "trash": _ICON_DIR / "trash.svg",
+    "undo": _ICON_DIR / "undo.svg",
+    "redo": _ICON_DIR / "redo.svg",
 }
 
 

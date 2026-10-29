@@ -84,6 +84,10 @@ class CropView(QWidget):
     def crop_box(self) -> CropBox | None:
         return self._crop_box
 
+    @property
+    def is_dragging(self) -> bool:
+        return self._drag_mode is not None
+
     def pixmap(self) -> QPixmap:
         return self._pixmap or QPixmap()
 
@@ -104,15 +108,19 @@ class CropView(QWidget):
         aspect_ratio: float,
         *,
         target_size: TargetSize | None = None,
+        crop_box: CropBox | None = None,
     ) -> None:
+        """Show ``image`` with ``crop_box``, or the automatic box if omitted."""
         if aspect_ratio <= 0:
             raise ValueError("crop aspect ratio must be positive")
         self.set_image(image)
         self._aspect_ratio = aspect_ratio
         self._target_size = target_size
         self._validate_box(automatic_box)
+        if crop_box is not None:
+            self._validate_box(crop_box)
         self._automatic_box = automatic_box
-        self._crop_box = automatic_box
+        self._crop_box = crop_box or automatic_box
         self.update()
 
     def clear_image(self) -> None:
