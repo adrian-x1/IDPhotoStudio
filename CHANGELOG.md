@@ -4,7 +4,7 @@
 
 安装包在 [Releases](https://github.com/adrian-x1/IDPhotoStudio/releases) 页面下载。
 
-## [未发布]
+## [v1.1.0] — 2026-10-29
 
 ### 新增
 
@@ -130,6 +130,7 @@
 - `idphoto_cli.py` 命令行批处理通路
 - macOS 与 Windows 双平台自动构建与发布流程
 
+[v1.1.0]: https://github.com/adrian-x1/IDPhotoStudio/releases/tag/v1.1.0
 [v1.0.0]: https://github.com/adrian-x1/IDPhotoStudio/releases/tag/v1.0.0
 [v0.3.0]: https://github.com/adrian-x1/IDPhotoStudio/releases/tag/v0.3.0
 [v0.2.0]: https://github.com/adrian-x1/IDPhotoStudio/releases/tag/v0.2.0
