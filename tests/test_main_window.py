@@ -2453,10 +2453,11 @@ class MainWindowTests(unittest.TestCase):
             header_widgets,
             [
                 title,
-                self.window.history_buttons,
+                self.window.undo_button,
+                self.window.redo_button,
                 self.window.history_separator,
                 self.window.import_button,
-                self.window.export_button,
+                self.window.export_button_container,
                 separator,
                 self.window.print_button,
             ],
@@ -2580,6 +2581,35 @@ class MainWindowTests(unittest.TestCase):
         ]
 
         self.assertEqual(top_edges, [top_edges[0]] * len(buttons))
+
+    def test_header_icons_share_the_centre_line_of_the_labelled_buttons(
+        self,
+    ) -> None:
+        buttons = (
+            self.window.undo_button,
+            self.window.redo_button,
+            self.window.import_button,
+            self.window.print_button,
+        )
+        centres = [
+            button.mapTo(self.window.header_panel, QPoint()).y()
+            + button.height() / 2
+            for button in buttons
+        ]
+
+        self.assertEqual(centres, [centres[0]] * len(buttons))
+
+    def test_style_property_waits_for_the_first_polish(self) -> None:
+        # Polishing a button before it is laid out drops the macOS layout
+        # margins the header is aligned around (导入 sat 2px high).
+        button = QPushButton("导入")
+
+        MainWindow._set_style_property(button, "variant", "primary")
+
+        self.assertEqual(button.property("variant"), "primary")
+        self.assertFalse(
+            button.testAttribute(Qt.WidgetAttribute.WA_WState_Polished)
+        )
 
     def test_output_actions_follow_photo_and_sheet_data_independently(self) -> None:
         photo_actions = (

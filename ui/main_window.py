@@ -694,17 +694,13 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(app_title)
         header_layout.addStretch(1)
 
-        self.history_buttons = QWidget()
-        history_layout = QHBoxLayout(self.history_buttons)
-        history_layout.setContentsMargins(0, 0, 0, 0)
-        history_layout.setSpacing(2)
+        # Straight in the header, like the buttons beside them: macOS shifts
+        # push buttons by their layout margins, and only buttons laid out the
+        # same way line up.
         self.undo_button = self._history_button("undo", "撤销")
         self.redo_button = self._history_button("redo", "重做")
-        history_layout.addWidget(self.undo_button)
-        history_layout.addWidget(self.redo_button)
-        header_layout.addWidget(
-            self.history_buttons, 0, Qt.AlignmentFlag.AlignVCenter
-        )
+        for button in (self.undo_button, self.redo_button):
+            header_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.history_separator = QFrame()
         self.history_separator.setObjectName("outputSeparator")
@@ -2577,6 +2573,11 @@ class MainWindow(QMainWindow):
         if widget.property(name) == value:
             return
         widget.setProperty(name, value)
+        # Before its first polish the widget picks the property up anyway.
+        # Polishing it early on macOS drops the push-button layout margins the
+        # header is aligned around, lifting just that button 2px.
+        if not widget.testAttribute(Qt.WidgetAttribute.WA_WState_Polished):
+            return
         style = widget.style()
         style.unpolish(widget)
         style.polish(widget)
