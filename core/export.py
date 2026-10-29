@@ -114,7 +114,7 @@ def estimate_export_bytes(
     elif normalized_format == "PNG":
         export_png(image, buffer, dpi=dpi)
     elif normalized_format == "PDF":
-        export_pdf(image, buffer, dpi=dpi)
+        export_pdf(image, buffer, quality=quality, dpi=dpi)
     else:
         raise ValueError(f"unsupported export format: {fmt}")
     return buffer.tell()

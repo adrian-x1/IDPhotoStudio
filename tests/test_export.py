@@ -1,3 +1,4 @@
+import io
 import re
 import struct
 from pathlib import Path
@@ -196,6 +197,24 @@ class ExportTests(unittest.TestCase):
         self.assertGreater(png_size, 0)
         self.assertGreater(pdf_size, 0)
         self.assertNotEqual(jpeg_size, png_size)
+
+    def test_estimate_export_bytes_matches_the_written_file_for_each_quality(
+        self,
+    ) -> None:
+        image = Image.effect_noise((240, 320), 40).convert("RGB")
+        writers = {"JPG": export_jpeg, "PDF": export_pdf}
+
+        for fmt, writer in writers.items():
+            for quality in (40, 95):
+                with self.subTest(format=fmt, quality=quality):
+                    written = io.BytesIO()
+                    writer(image, written, quality=quality, dpi=300)
+                    self.assertEqual(
+                        estimate_export_bytes(
+                            image, fmt, quality=quality, dpi=300
+                        ),
+                        written.tell(),
+                    )
 
     def test_estimate_export_bytes_rejects_unknown_format_and_options(self) -> None:
         image = Image.new("RGB", (10, 10), "white")
