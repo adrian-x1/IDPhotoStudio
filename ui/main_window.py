@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QRadioButton,
@@ -99,7 +100,7 @@ from ui.edit_history import EditCommand, EditState
 from ui.export_dialog import AdvancedExportDialog
 from ui.liquid_glass import LiquidGlassSegmentedControl
 from ui.matting_worker import MattingWorker
-from ui.printing import PrintOutcome, print_sheet
+from ui.printing import PrintOutcome, no_printer_message, print_sheet
 from ui.theme import (
     APP_TITLE_GRADIENT,
     COLORS,
@@ -1562,6 +1563,7 @@ class MainWindow(QMainWindow):
         outcome = print_sheet(self.sheet_image, self.sheet_layout, self)
         if outcome is PrintOutcome.NO_PRINTER:
             self.status_label.setText("没有可用打印机")
+            QMessageBox.information(self, "没有找到打印机", no_printer_message())
         elif outcome is PrintOutcome.PRINTED:
             self.status_label.setText("已发送到打印机")
 

@@ -2907,26 +2907,54 @@ class MainWindowTests(unittest.TestCase):
     def test_print_outcomes_update_status_without_overwriting_cancel(self) -> None:
         self.assertTrue(self.load_portrait())
 
-        with patch(
-            "ui.main_window.print_sheet",
-            return_value=PrintOutcome.NO_PRINTER,
-        ):
-            self.window.print_button.click()
-        self.assertEqual(self.window.status_label.text(), "没有可用打印机")
+        messages = {
+            "darwin": (
+                "请到「系统设置 › 打印机与扫描仪」添加打印机；"
+                "也可以先用「导出 › 6 寸相纸 › 导出 PDF」保存，再到其他设备打印。"
+            ),
+            "win32": (
+                "请在「设置 › 蓝牙和其他设备 › 打印机和扫描仪」添加；"
+                "已经添加仍看不到时，可能是「Print Spooler（打印后台处理程序）」服务没有运行；"
+                "也可以先导出 6 寸相纸 PDF 再打印。"
+            ),
+        }
+        for platform, message in messages.items():
+            with (
+                self.subTest(platform=platform),
+                patch("ui.printing.sys.platform", platform),
+                patch(
+                    "ui.main_window.print_sheet",
+                    return_value=PrintOutcome.NO_PRINTER,
+                ),
+                patch("ui.main_window.QMessageBox.information") as information,
+            ):
+                QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
+                self.assertEqual(self.window.status_label.text(), "没有可用打印机")
+                information.assert_called_once_with(
+                    self.window, "没有找到打印机", message
+                )
 
         previous_status = self.window.status_label.text()
-        with patch(
-            "ui.main_window.print_sheet",
-            return_value=PrintOutcome.CANCELLED,
+        with (
+            patch(
+                "ui.main_window.print_sheet",
+                return_value=PrintOutcome.CANCELLED,
+            ),
+            patch("ui.main_window.QMessageBox.information") as information,
         ):
-            self.window.print_button.click()
+            QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
+        information.assert_not_called()
         self.assertEqual(self.window.status_label.text(), previous_status)
 
-        with patch(
-            "ui.main_window.print_sheet",
-            return_value=PrintOutcome.PRINTED,
+        with (
+            patch(
+                "ui.main_window.print_sheet",
+                return_value=PrintOutcome.PRINTED,
+            ),
+            patch("ui.main_window.QMessageBox.information") as information,
         ):
-            self.window.print_button.click()
+            QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
+        information.assert_not_called()
         self.assertEqual(self.window.status_label.text(), "已发送到打印机")
 
     def test_darkroom_workspace_uses_fixed_parameters_and_weighted_previews(self) -> None:

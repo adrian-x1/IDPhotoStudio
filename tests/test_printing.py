@@ -25,11 +25,13 @@ class PrintingTests(unittest.TestCase):
 
         with (
             patch("ui.printing.QPrinterInfo.availablePrinters", return_value=[]),
+            patch("ui.printing.QPrinter") as printer,
             patch.object(QPrintDialog, "exec") as dialog_exec,
         ):
             outcome = print_sheet(sheet, layout)
 
         self.assertIs(outcome, PrintOutcome.NO_PRINTER)
+        printer.assert_not_called()
         dialog_exec.assert_not_called()
 
     def test_prepared_print_image_is_opaque_srgb_300dpi_and_preserves_blue(
