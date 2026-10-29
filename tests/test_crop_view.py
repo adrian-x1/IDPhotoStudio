@@ -250,11 +250,19 @@ class CropViewTests(unittest.TestCase):
 
     def test_crop_overlay_uses_dark_mask_and_white_corner_marks(self) -> None:
         rendered = self.view.grab().toImage()
-        outside = rendered.pixelColor(self.image_point(100, 100))
-        inside = rendered.pixelColor(self.image_point(400, 480))
+        ratio = rendered.devicePixelRatio()
+
+        def sample(point):
+            # Widget coordinates are logical pixels; grab() uses device pixels.
+            return rendered.pixelColor(
+                round(point.x() * ratio), round(point.y() * ratio)
+            )
+
+        outside = sample(self.image_point(100, 100))
+        inside = sample(self.image_point(400, 480))
         corner = self.image_point(200, 200)
-        corner_mark = rendered.pixelColor(corner)
-        diagonal_inside = rendered.pixelColor(corner + QPoint(3, 3))
+        corner_mark = sample(corner)
+        diagonal_inside = sample(corner + QPoint(3, 3))
 
         self.assertAlmostEqual(CropView.MASK_OPACITY, 0.55)
         self.assertAlmostEqual(CropView.FRAME_OPACITY, 0.70)

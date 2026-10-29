@@ -105,6 +105,11 @@ class MainWindowTests(unittest.TestCase):
         self.detection = FaceDetectionResult(self.face, 1)
         self.window = MainWindow(hide_on_close=False)
         self.window.show()
+        # Cocoa activates shown windows asynchronously. Shortcuts and focus
+        # assertions need the same active window a person would interact with.
+        self.window.raise_()
+        self.window.activateWindow()
+        self.assertTrue(QTest.qWaitForWindowActive(self.window))
         self.app.processEvents()
 
     def tearDown(self) -> None:
@@ -1286,7 +1291,11 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(columns)
         left_gap = min(columns)
         right_gap = image.width() - 1 - max(columns)
-        self.assertLessEqual(abs(left_gap - right_gap), 1)
+        # grab() returns device pixels; retain the one-logical-pixel tolerance
+        # on Retina displays as well as offscreen's 1x backing store.
+        self.assertLessEqual(
+            abs(left_gap - right_gap) / image.devicePixelRatio(), 1
+        )
         del control
 
     def test_clicking_into_an_empty_custom_size_accepts_typed_digits(self) -> None:

@@ -35,6 +35,9 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
         self.group = QButtonGroup(self.control)
         self.buttons = [QRadioButton(text) for text in ("竖版", "横版", "方形")]
         for button in self.buttons:
+            # Test the explicit 60x30 widget geometry, without QMacStyle's
+            # invisible native-radio layout margins compressing the fixture.
+            button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
             button.setFixedSize(60, 30)
             self.group.addButton(button)
             layout.addWidget(button)
