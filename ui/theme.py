@@ -300,11 +300,13 @@ QPushButton[variant="quiet"]:pressed {{
     border-color: transparent;
 }}
 
-/* Capsules, matching the liquid-glass selectors, which paint their own
-   track; for those only the box metrics below still apply. */
+/* Grouped segments show no frame, as in Apple's toolbars: the liquid-glass
+   selectors draw only their thumb, and the rotation pair reads as two quiet
+   icon buttons.  Borders stay transparent rather than zero so the segments'
+   geometry does not shift. */
 QWidget[segmentedControl="true"] {{
-    background: {COLORS["control"]};
-    border: 1px solid {COLORS["border"]};
+    background: transparent;
+    border: 1px solid transparent;
     border-radius: 17px;
 }}
 
@@ -353,19 +355,16 @@ QPushButton[segmentItem="true"]:disabled {{
     border-color: transparent;
 }}
 
+/* Kept for the layout's even split, but unseen: without a frame a lone
+   rule between two icons reads as noise, and under the glass it would show
+   through the clear thumb as it slides past. */
 QFrame[segmentDivider="true"] {{
     min-width: 1px;
     max-width: 1px;
     margin: 7px 0;
-    color: {COLORS["border"]};
-    background: {COLORS["border"]};
-    border: 0;
-}}
-
-/* A divider would show through the clear thumb as it slides past. */
-QFrame[liquidGlass="true"] QFrame[segmentDivider="true"] {{
     color: transparent;
     background: transparent;
+    border: 0;
 }}
 
 QPushButton:disabled {{

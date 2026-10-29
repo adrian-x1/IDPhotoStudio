@@ -7,6 +7,8 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QRadioButton
 
+import numpy as np
+
 from ui.liquid_glass import (
     LANDING_SQUASH,
     LIFT_DURATION_MS,
@@ -15,6 +17,7 @@ from ui.liquid_glass import (
     TRAVEL_STRETCH,
     LiquidGlassSegmentedControl,
     _rim_intensity,
+    lens_maps,
     _travel_stretch,
 )
 
@@ -93,6 +96,26 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
         self.assertAlmostEqual(across, 0.0)
         self.assertLess(top_edge, 0.5)
 
+    def test_the_glass_overlay_never_takes_the_mouse(self) -> None:
+        for button in self.buttons:
+            with self.subTest(button=button.text()):
+                center = button.geometry().center()
+                self.assertIs(self.control.childAt(center), button)
+
+    def test_held_glass_redraws_the_labels_through_the_lens(self) -> None:
+        center = self.buttons[0].rect().center()
+        QTest.mousePress(self.buttons[0], Qt.MouseButton.LeftButton, pos=center)
+        QTest.qWait(LIFT_DURATION_MS + 80)
+
+        lens = self.control._lens
+        image = lens._lensed_content(self.control.thumb_rect(), 1.0)
+        ratio = lens.devicePixelRatioF()
+        self.assertEqual(
+            image.width(), round(self.control.thumb_rect().width() * ratio)
+        )
+        self.assertFalse(self.control.grab().isNull())
+        QTest.mouseRelease(self.buttons[0], Qt.MouseButton.LeftButton, pos=center)
+
     def drag(self, start_button, end_x: int) -> None:
         start = start_button.rect().center()
         QTest.mousePress(start_button, Qt.MouseButton.LeftButton, pos=start)
@@ -145,3 +168,22 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LensMapTests(unittest.TestCase):
+    def test_unit_zoom_leaves_every_pixel_in_place(self) -> None:
+        map_x, map_y = lens_maps(60, 30, 1.0, 9.0)
+        xs, ys = np.meshgrid(np.arange(60), np.arange(30))
+        np.testing.assert_allclose(map_x, xs, atol=1e-4)
+        np.testing.assert_allclose(map_y, ys, atol=1e-4)
+
+    def test_interior_is_magnified_and_the_rim_stays_put(self) -> None:
+        map_x, map_y = lens_maps(60, 30, 1.25, 9.0)
+
+        # 10 px right of centre in the interior samples from 10 / 1.25 px.
+        self.assertAlmostEqual(float(map_x[15, 40]) + 0.5 - 30.0, 10.5 / 1.25, 4)
+        # The outermost pixels sample (almost) themselves, so the lensed image
+        # meets what surrounds the glass without a seam.  Their centres sit
+        # half a pixel inside the rim, hence a sliver of zoom, not zero.
+        self.assertAlmostEqual(float(map_x[15, 0]), 0.0, delta=0.1)
+        self.assertAlmostEqual(float(map_y[0, 30]), 0.0, delta=0.1)

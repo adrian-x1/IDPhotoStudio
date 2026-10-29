@@ -8,13 +8,22 @@ highlight shader -- intensity is |dot(edge normal, light direction)| raised to
 a falloff -- with the light at 45 degrees from the top left, as in
 rdev/liquid-glass-react's 135-degree rim gradient.  As in iOS 26, the thumb
 is a plain flat pill at rest and only turns to glass while it is held, dragged
-or travelling.
+or travelling, and there is no track outline -- only the thumb.
+
+The glass is also a lens.  Whatever lies under it is re-rendered magnified,
+with the magnification easing back to none across a band at the rim, so the
+content bends continuously into the glass as it would under a drop of water.
+That is the refraction model of shuding/liquid-glass and liquid-glass-react,
+done on the CPU with OpenCV's remap because Qt widgets have no shader stage.
 """
 
 from __future__ import annotations
 
 import math
 from typing import Sequence
+
+import cv2
+import numpy as np
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -29,11 +38,14 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QConicalGradient,
+    QImage,
     QMouseEvent,
     QPainter,
     QPainterPath,
     QPaintEvent,
     QPen,
+    QPixmap,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import QAbstractButton, QFrame, QWidget
 
@@ -54,6 +66,11 @@ LIGHT_ANGLE_DEG = 135.0
 # Higher values pull the rim light into the two corners facing toward and
 # away from the light, leaving the long edges dim.
 RIM_FALLOFF = 2.2
+# Magnification at the centre of fully formed glass.
+LENS_ZOOM = 1.28
+# Width of the rim band, in logical pixels, across which the magnification
+# eases from LENS_ZOOM down to none -- where the content visibly bends.
+LENS_BAND_PX = 9.0
 
 
 def _travel_stretch(progress: float) -> float:
@@ -104,37 +121,149 @@ def _paint_rim(painter: QPainter, rect: QRectF, peak_alpha: float) -> None:
         painter.drawLine(QPointF(left_center.x(), y), QPointF(right_center.x(), y))
 
 
-def paint_glass_capsule(painter: QPainter, rect: QRectF, glass: float) -> None:
-    """Paint the selection thumb, from flat pill (0) to clear glass (1).
+def paint_flat_pill(painter: QPainter, rect: QRectF, opacity: float) -> None:
+    """Paint the resting thumb: a plain light capsule under the labels."""
+    if opacity <= 0.0:
+        return
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setOpacity(opacity)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.fillPath(_capsule(rect), QColor(255, 255, 255, 30))
+    painter.setPen(QPen(QColor(255, 255, 255, 22), 0.8))
+    painter.drawPath(_capsule(rect.adjusted(0.4, 0.4, -0.4, -0.4)))
+    _paint_rim(painter, rect.adjusted(0.6, 0.6, -0.6, -0.6), 40)
+    painter.restore()
 
-    Qt cannot refract what lies behind a widget, so the glass is carried by
-    the rim: a hairline that defines the edge, light gathered just inside it
-    the way a lens concentrates it at its rim, and a directional highlight on
-    the outline.  The body itself thins out as the glass appears.
+
+def lens_maps(
+    width: int,
+    height: int,
+    zoom: float,
+    band: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Source coordinates that magnify a capsule of this pixel size.
+
+    Each pixel samples from nearer the centre by the local zoom, which is
+    ``zoom`` in the interior and eases (smoothstep) to 1 at the capsule edge
+    over ``band`` pixels.  Sampling the identity at the edge keeps the lensed
+    image continuous with what surrounds the glass.
+    """
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32) + 0.5
+    center_x, center_y = width / 2.0, height / 2.0
+    dx, dy = xs - center_x, ys - center_y
+    radius = height / 2.0
+    # Signed distance to the capsule (negative inside), as in the shaders.
+    qx = np.abs(dx) - (center_x - radius)
+    qy = np.abs(dy) - (center_y - radius)
+    outside = np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0))
+    inside = np.minimum(np.maximum(qx, qy), 0.0)
+    depth = np.clip(-(outside + inside - radius) / max(band, 1e-3), 0.0, 1.0)
+    local_zoom = 1.0 + (zoom - 1.0) * depth * depth * (3.0 - 2.0 * depth)
+    map_x = (center_x + dx / local_zoom - 0.5).astype(np.float32)
+    map_y = (center_y + dy / local_zoom - 0.5).astype(np.float32)
+    return map_x, map_y
+
+
+def paint_glass(
+    painter: QPainter,
+    rect: QRectF,
+    glass: float,
+    lensed: QImage | None,
+) -> None:
+    """Paint clear glass over ``rect``, showing ``lensed`` through it.
+
+    Qt cannot refract what lies behind a widget, so the caller supplies the
+    content already passed through the lens; this adds what light does at a
+    glass surface: a faint lifted shadow, light gathered just inside the rim,
+    a hairline that defines the edge and the directional rim highlight.
     """
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     painter.setPen(Qt.PenStyle.NoPen)
 
-    # Lifted glass casts a wide, faint shadow; the flat pill barely any.
     for spread, alpha in ((3.0, 10), (1.5, 18)):
         shadow = rect.adjusted(-spread, -spread * 0.5 + 1.5, spread, spread + 1.5)
-        painter.fillPath(_capsule(shadow), QColor(0, 0, 0, round(alpha * glass)))
+        shadow_path = _capsule(shadow).subtracted(_capsule(rect))
+        painter.fillPath(shadow_path, QColor(0, 0, 0, round(alpha * glass)))
 
     path = _capsule(rect)
-    painter.fillPath(path, QColor(255, 255, 255, round(30 - 18 * glass)))
-
     painter.setClipPath(path)
+    if lensed is not None:
+        painter.drawImage(rect, lensed)
+    painter.fillPath(path, QColor(255, 255, 255, 10))
     painter.setBrush(Qt.BrushStyle.NoBrush)
     for width, alpha in ((5.0, 8), (2.4, 14)):
-        painter.setPen(QPen(QColor(255, 255, 255, round(alpha * glass)), width))
+        painter.setPen(QPen(QColor(255, 255, 255, alpha), width))
         painter.drawPath(path)
     painter.setClipping(False)
 
-    painter.setPen(QPen(QColor(255, 255, 255, round(22 + 26 * glass)), 0.8))
+    painter.setPen(QPen(QColor(255, 255, 255, 48), 0.8))
     painter.drawPath(_capsule(rect.adjusted(0.4, 0.4, -0.4, -0.4)))
-    _paint_rim(painter, rect.adjusted(0.6, 0.6, -0.6, -0.6), 40 + 190 * glass)
+    _paint_rim(painter, rect.adjusted(0.6, 0.6, -0.6, -0.6), 230)
     painter.restore()
+
+
+class _GlassLens(QWidget):
+    """Overlay that draws the glass on top of the segment labels.
+
+    The labels are child widgets and paint after their parent, so glass that
+    shows them magnified has to sit above them.  It never takes the mouse; the
+    segments underneath keep every click and drag.
+    """
+
+    def __init__(self, control: "LiquidGlassSegmentedControl") -> None:
+        super().__init__(control)
+        self._control = control
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        del event
+        glass = self._control.glassiness
+        if glass <= 0.0 or not self._control.isEnabled():
+            return
+        rect = self._control.thumb_rect()
+        painter = QPainter(self)
+        # Fade in fast so a tap still reads as glass, but crossfade with the
+        # flat pill underneath rather than popping.
+        painter.setOpacity(min(1.0, glass * 2.5))
+        paint_glass(painter, rect, glass, self._lensed_content(rect, glass))
+
+    def _lensed_content(self, rect: QRectF, glass: float) -> QImage:
+        ratio = self.devicePixelRatioF()
+        source = self._control.backdrop_image(ratio).convertToFormat(
+            QImage.Format.Format_RGBA8888
+        )
+        width_px, height_px = source.width(), source.height()
+        pixels = np.frombuffer(source.constBits(), dtype=np.uint8).reshape(
+            height_px, source.bytesPerLine() // 4, 4
+        )[:, :width_px]
+
+        thumb_width = max(round(rect.width() * ratio), 1)
+        thumb_height = max(round(rect.height() * ratio), 1)
+        zoom = 1.0 + (LENS_ZOOM - 1.0) * glass
+        map_x, map_y = lens_maps(
+            thumb_width, thumb_height, zoom, LENS_BAND_PX * ratio
+        )
+        map_x += rect.left() * ratio
+        map_y += rect.top() * ratio
+        lensed = cv2.remap(
+            np.ascontiguousarray(pixels),
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+        return QImage(
+            lensed.data,
+            thumb_width,
+            thumb_height,
+            thumb_width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
 
 
 class LiquidGlassSegmentedControl(QFrame):
@@ -149,7 +278,6 @@ class LiquidGlassSegmentedControl(QFrame):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setProperty("liquidGlass", True)
         self._buttons: list[QAbstractButton] = []
         self._position = 0.0
         self._stretch = 0.0
@@ -171,6 +299,11 @@ class LiquidGlassSegmentedControl(QFrame):
         self._lift_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._lift_animation.valueChanged.connect(self._on_lift_frame)
 
+        # What the glass sits on.  Both controls live on cards; set this if
+        # one is ever placed on another surface.
+        self.backdrop_color = QColor(COLORS["surface"])
+        self._lens = _GlassLens(self)
+
     def set_buttons(self, buttons: Sequence[QAbstractButton]) -> None:
         self._buttons = list(buttons)
         for button in self._buttons:
@@ -181,6 +314,30 @@ class LiquidGlassSegmentedControl(QFrame):
             # outline, so only keyboard users -- who need it -- get one.
             button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._position = float(self._checked_index())
+        self._lens.setGeometry(self.rect())
+        self._lens.raise_()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._lens.setGeometry(self.rect())
+
+    def backdrop_image(self, ratio: float) -> QImage:
+        """The control as it looks without glass: backdrop and labels only."""
+        pixmap = QPixmap(
+            max(round(self.width() * ratio), 1),
+            max(round(self.height() * ratio), 1),
+        )
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(self.backdrop_color)
+        painter = QPainter(pixmap)
+        for button in self._buttons:
+            button.render(
+                painter,
+                button.pos(),
+                renderFlags=QWidget.RenderFlag.DrawChildren,
+            )
+        painter.end()
+        return pixmap.toImage()
 
     @property
     def thumb_position(self) -> float:
@@ -239,16 +396,12 @@ class LiquidGlassSegmentedControl(QFrame):
         if not self.isEnabled():
             painter.setOpacity(0.45)
 
-        # A flat track: an inner groove shadow is the skeuomorphic cue that
-        # dated the first version.
-        track = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        track_path = _capsule(track)
-        painter.fillPath(track_path, QColor(COLORS["control"]))
-        painter.setPen(QPen(QColor(COLORS["border"]), 1.0))
-        painter.drawPath(track_path)
-
+        # No track at all, as in Apple's controls: only the thumb shows, and
+        # at rest it is the flat pill under the labels.  The lens overlay
+        # takes over while the thumb is held or travelling.
         if self._buttons and self._checked_index() >= 0:
-            paint_glass_capsule(painter, self.thumb_rect(), self.glassiness)
+            fade = min(1.0, self.glassiness * 2.5) if self.isEnabled() else 0.0
+            paint_flat_pill(painter, self.thumb_rect(), 1.0 - fade)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched not in self._buttons or not self.isEnabled():
@@ -366,3 +519,4 @@ class LiquidGlassSegmentedControl(QFrame):
         self.update()
         for button in self._buttons:
             button.update()
+        self._lens.update()
