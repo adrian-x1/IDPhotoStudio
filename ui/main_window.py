@@ -603,7 +603,76 @@ class MainWindow(QMainWindow):
         # and ring it in accent yellow as if it were asking to be changed.
         self.crop_view.setFocus()
 
+    def _build_actions(self) -> None:
+        """Create the window's keyboard shortcuts.
+
+        Each one is an action added to the window, so it works wherever focus
+        is; on macOS the same actions also fill the menu bar.  Keys follow the
+        platform where it has a standard one, and Preview's ⌘L / ⌘R for
+        rotation.
+        """
+        self.undo_action = QAction("撤销", self)
+        self.undo_action.setShortcuts(QKeySequence.StandardKey.Undo)
+        self.redo_action = QAction("重做", self)
+        self.redo_action.setShortcuts(QKeySequence.StandardKey.Redo)
+        self.import_action = QAction("导入照片…", self)
+        self.import_action.setShortcuts(QKeySequence.StandardKey.Open)
+        self.export_menu_action = QAction("导出", self)
+        self.export_menu_action.setShortcut(QKeySequence("Ctrl+E"))
+        self.print_action = QAction("打印…", self)
+        self.print_action.setShortcuts(QKeySequence.StandardKey.Print)
+        self.rotate_left_action = QAction("向左旋转", self)
+        self.rotate_left_action.setShortcut(QKeySequence("Ctrl+L"))
+        self.rotate_right_action = QAction("向右旋转", self)
+        self.rotate_right_action.setShortcut(QKeySequence("Ctrl+R"))
+        for action in (
+            self.undo_action,
+            self.redo_action,
+            self.export_menu_action,
+            self.print_action,
+            self.rotate_left_action,
+            self.rotate_right_action,
+        ):
+            action.setEnabled(False)
+        for action in (
+            self.undo_action,
+            self.redo_action,
+            self.import_action,
+            self.export_menu_action,
+            self.print_action,
+            self.rotate_left_action,
+            self.rotate_right_action,
+        ):
+            self.addAction(action)
+
+    def _build_menu_bar(self) -> None:
+        """Fill the macOS menu bar, where Mac users look for shortcuts.
+
+        Menus are made with the window as parent and kept on it: PySide frees
+        the ones ``addMenu(title)`` returns once the last reference goes.
+        """
+        self.file_menu = QMenu("文件", self)
+        self.file_menu.addAction(self.import_action)
+        self.file_export_menu = QMenu("导出", self)
+        self.file_export_menu.addActions(self.export_menu.actions())
+        self.file_menu.addMenu(self.file_export_menu)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction(self.print_action)
+        self.edit_menu = QMenu("编辑", self)
+        self.edit_menu.addAction(self.undo_action)
+        self.edit_menu.addAction(self.redo_action)
+        self.photo_menu = QMenu("照片", self)
+        self.photo_menu.addAction(self.rotate_left_action)
+        self.photo_menu.addAction(self.rotate_right_action)
+        for menu in (self.file_menu, self.edit_menu, self.photo_menu):
+            self.menuBar().addMenu(menu)
+
+    @staticmethod
+    def _shortcut_hint(action: QAction) -> str:
+        return action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+
     def _build_ui(self) -> None:
+        self._build_actions()
         self.app_shell = QWidget(self)
         self.app_shell.setObjectName("appShell")
         self.app_shell.setProperty("dragActive", False)
@@ -624,14 +693,6 @@ class MainWindow(QMainWindow):
         app_title.setAccessibleName(APP_NAME)
         header_layout.addWidget(app_title)
         header_layout.addStretch(1)
-
-        self.undo_action = QAction("撤销", self)
-        self.undo_action.setShortcuts(QKeySequence.StandardKey.Undo)
-        self.redo_action = QAction("重做", self)
-        self.redo_action.setShortcuts(QKeySequence.StandardKey.Redo)
-        for action in (self.undo_action, self.redo_action):
-            action.setEnabled(False)
-            self.addAction(action)
 
         self.history_buttons = QWidget()
         history_layout = QHBoxLayout(self.history_buttons)
@@ -654,6 +715,9 @@ class MainWindow(QMainWindow):
         self.import_button = QPushButton("导入")
         self.import_button.setMinimumHeight(36)
         self.import_button.setAccessibleName("导入照片")
+        self.import_button.setToolTip(
+            f"导入照片（{self._shortcut_hint(self.import_action)}）"
+        )
         header_layout.addWidget(
             self.import_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
@@ -668,6 +732,9 @@ class MainWindow(QMainWindow):
             Qt.ToolButtonStyle.ToolButtonTextOnly
         )
         self.export_button.setFixedHeight(36)
+        self.export_button.setToolTip(
+            f"导出（{self._shortcut_hint(self.export_menu_action)}）"
+        )
         self.export_menu = QMenu(self.export_button)
         photo_section = QAction("单张证件照", self.export_menu)
         photo_section.setEnabled(False)
@@ -677,6 +744,10 @@ class MainWindow(QMainWindow):
         self.export_photo_png_action = self.export_menu.addAction("导出 PNG")
         self.export_photo_pdf_action = self.export_menu.addAction("导出 PDF")
         self.advanced_export_action = self.export_menu.addAction("高级导出…")
+        self.advanced_export_action.setShortcut(QKeySequence("Ctrl+Shift+E"))
+        # A shortcut only fires for an action on a visible widget, and the
+        # menu is hidden until it pops up.
+        self.addAction(self.advanced_export_action)
         sheet_section = QAction("6 寸相纸", self.export_menu)
         sheet_section.setEnabled(False)
         sheet_section.setSeparator(False)
@@ -707,12 +778,17 @@ class MainWindow(QMainWindow):
         self.print_button = QPushButton("打印")
         self.print_button.setAccessibleName("打印")
         self.print_button.setMinimumHeight(36)
+        self.print_button.setToolTip(
+            f"打印（{self._shortcut_hint(self.print_action)}）"
+        )
         header_layout.addWidget(
             self.print_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
 
         self._refresh_output_actions_enabled()
         root.addWidget(self.header_panel)
+        if QApplication.platformName() == "cocoa":
+            self._build_menu_bar()
 
         self.parameters_panel = QFrame()
         self.parameters_panel.setObjectName("parametersPanel")
@@ -876,6 +952,7 @@ class MainWindow(QMainWindow):
         )
         self.rotate_photo_left_button.setToolTip(
             "照片向左旋转 90°；裁剪框方向不变，可连续点击"
+            f"（{self._shortcut_hint(self.rotate_left_action)}）"
         )
         # Rotation applies immediately and has no on state.  Keeping focus would
         # leave the segment styled like the selected orientation radio next to it.
@@ -902,6 +979,7 @@ class MainWindow(QMainWindow):
         )
         self.rotate_photo_right_button.setToolTip(
             "照片向右旋转 90°；裁剪框方向不变，可连续点击"
+            f"（{self._shortcut_hint(self.rotate_right_action)}）"
         )
         self.rotate_photo_right_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.rotate_photo_right_button.setSizePolicy(
@@ -1234,6 +1312,11 @@ class MainWindow(QMainWindow):
             self.red_background_radio,
         ):
             radio.toggled.connect(self._on_background_toggled)
+        self.import_action.triggered.connect(self._choose_image)
+        self.export_menu_action.triggered.connect(self._show_export_menu)
+        self.print_action.triggered.connect(self._print_current_sheet)
+        self.rotate_left_action.triggered.connect(self._rotate_photo_left)
+        self.rotate_right_action.triggered.connect(self._rotate_photo_right)
         self.undo_action.triggered.connect(self._undo)
         self.redo_action.triggered.connect(self._redo)
         self.undo_button.clicked.connect(self.undo_action.trigger)
@@ -1246,6 +1329,10 @@ class MainWindow(QMainWindow):
         ):
             signal.connect(self._refresh_history_controls)
         self._refresh_history_controls()
+
+    def _show_export_menu(self) -> None:
+        if self.export_button.isEnabled():
+            self.export_button.showMenu()
 
     def _choose_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1566,6 +1653,8 @@ class MainWindow(QMainWindow):
         for control in (
             self.rotate_photo_left_button,
             self.rotate_photo_right_button,
+            self.rotate_left_action,
+            self.rotate_right_action,
         ):
             control.setEnabled(enabled)
         self.clear_photo_button.setEnabled(
@@ -2017,13 +2106,10 @@ class MainWindow(QMainWindow):
             ),
         ):
             label = f"{verb} {step}" if step else verb
-            shortcut = action.shortcut().toString(
-                QKeySequence.SequenceFormat.NativeText
-            )
             action.setText(label)
             action.setEnabled(available)
             button.setEnabled(available)
-            button.setToolTip(f"{label}（{shortcut}）")
+            button.setToolTip(f"{label}（{self._shortcut_hint(action)}）")
 
     def _restore_edit_state(self, state: EditState) -> None:
         """Put a recorded state back, recropping only when the crop differs.
@@ -2455,7 +2541,9 @@ class MainWindow(QMainWindow):
         self.export_sheet_pdf_action.setEnabled(sheet_enabled)
         self.advanced_export_action.setEnabled(photo_enabled)
         self.export_button.setEnabled(photo_enabled or sheet_enabled)
+        self.export_menu_action.setEnabled(photo_enabled or sheet_enabled)
         self.print_button.setEnabled(sheet_enabled)
+        self.print_action.setEnabled(sheet_enabled)
         # One gold button at a time, on the next step: import while there is
         # no photo, print once there is a sheet to print.
         self._set_style_property(

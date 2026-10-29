@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDragLeaveEvent,
     QDropEvent,
+    QKeySequence,
 )
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -3219,6 +3220,110 @@ class MainWindowTests(unittest.TestCase):
         self.drag_crop_box(QPointF(12, 12))
         self.press_undo()
         self.assertTrue(self.window.original_background_radio.isChecked())
+
+    def press_shortcut(self, key: Qt.Key, *, shift: bool = False) -> None:
+        modifiers = Qt.KeyboardModifier.ControlModifier
+        if shift:
+            modifiers |= Qt.KeyboardModifier.ShiftModifier
+        QTest.keyClick(self.window.crop_view, key, modifiers)
+        self.app.processEvents()
+
+    def test_open_shortcut_imports_a_photo(self) -> None:
+        with patch(
+            "ui.main_window.QFileDialog.getOpenFileName",
+            return_value=(str(self.image_path), ""),
+        ) as open_dialog, patch(
+            "ui.main_window.detect_face", return_value=self.detection
+        ):
+            self.press_shortcut(Qt.Key.Key_O)
+
+        open_dialog.assert_called_once()
+        self.assertIsNotNone(self.window.sheet_image)
+
+    def test_print_shortcut_waits_for_a_sheet(self) -> None:
+        with patch(
+            "ui.main_window.print_sheet", return_value=PrintOutcome.PRINTED
+        ) as print_sheet:
+            self.press_shortcut(Qt.Key.Key_P)
+            print_sheet.assert_not_called()
+
+            self.assertTrue(self.load_portrait())
+            self.press_shortcut(Qt.Key.Key_P)
+
+        print_sheet.assert_called_once()
+        self.assertEqual(self.window.status_label.text(), "已发送到打印机")
+
+    def test_rotation_shortcuts_follow_preview(self) -> None:
+        self.press_shortcut(Qt.Key.Key_R)
+        self.assertEqual(self.window._photo_rotation_quarters, 0)
+
+        self.assertTrue(self.load_portrait())
+        with patch("ui.main_window.detect_face", return_value=None):
+            self.press_shortcut(Qt.Key.Key_R)
+            self.assertEqual(self.window._photo_rotation_quarters, 1)
+            self.press_shortcut(Qt.Key.Key_L)
+            self.press_shortcut(Qt.Key.Key_L)
+        self.assertEqual(self.window._photo_rotation_quarters, 3)
+
+    def test_export_shortcuts_open_the_menu_and_advanced_export(self) -> None:
+        with patch.object(self.window.export_button, "showMenu") as show_menu:
+            self.press_shortcut(Qt.Key.Key_E)
+            show_menu.assert_not_called()
+
+            self.assertTrue(self.load_portrait())
+            self.press_shortcut(Qt.Key.Key_E)
+        show_menu.assert_called_once()
+
+        with patch("ui.main_window.AdvancedExportDialog") as dialog_class:
+            dialog_class.return_value.exec.return_value = (
+                QDialog.DialogCode.Rejected
+            )
+            self.press_shortcut(Qt.Key.Key_E, shift=True)
+        dialog_class.assert_called_once()
+
+    def test_buttons_name_their_shortcuts(self) -> None:
+        for widget, action in (
+            (self.window.import_button, self.window.import_action),
+            (self.window.export_button, self.window.export_menu_action),
+            (self.window.print_button, self.window.print_action),
+            (self.window.rotate_photo_left_button, self.window.rotate_left_action),
+            (
+                self.window.rotate_photo_right_button,
+                self.window.rotate_right_action,
+            ),
+            (self.window.undo_button, self.window.undo_action),
+        ):
+            with self.subTest(action=action.text()):
+                hint = action.shortcut().toString(
+                    QKeySequence.SequenceFormat.NativeText
+                )
+                self.assertTrue(hint)
+                self.assertTrue(widget.toolTip().endswith(f"（{hint}）"))
+
+    def test_mac_menu_bar_lists_the_shortcut_actions(self) -> None:
+        # The menu bar is only built under Cocoa; build it here to check it.
+        self.window._build_menu_bar()
+        menus = {
+            action.text(): action.menu()
+            for action in self.window.menuBar().actions()
+        }
+
+        self.assertEqual(list(menus), ["文件", "编辑", "照片"])
+        file_actions = menus["文件"].actions()
+        self.assertIs(file_actions[0], self.window.import_action)
+        self.assertIs(file_actions[-1], self.window.print_action)
+        self.assertIn(
+            self.window.advanced_export_action,
+            file_actions[1].menu().actions(),
+        )
+        self.assertEqual(
+            menus["编辑"].actions(),
+            [self.window.undo_action, self.window.redo_action],
+        )
+        self.assertEqual(
+            menus["照片"].actions(),
+            [self.window.rotate_left_action, self.window.rotate_right_action],
+        )
 
 
 
