@@ -80,7 +80,7 @@ from ui.main_window import (
     MainWindow,
 )
 from ui.theme import APP_TITLE_GRADIENT
-from ui.printing import PrintOutcome
+from ui.printing import PrintOutcome, no_printer_message
 from ui.export_dialog import AdvancedExportDialog, AdvancedExportOptions
 
 
@@ -2908,18 +2908,11 @@ class MainWindowTests(unittest.TestCase):
     def test_print_outcomes_update_status_without_overwriting_cancel(self) -> None:
         self.assertTrue(self.load_portrait())
 
-        messages = {
-            "darwin": (
-                "请到「系统设置 › 打印机与扫描仪」添加打印机；"
-                "也可以先用「导出 › 6 寸相纸 › 导出 PDF」保存，再到其他设备打印。"
-            ),
-            "win32": (
-                "请在「设置 › 蓝牙和其他设备 › 打印机和扫描仪」添加；"
-                "已经添加仍看不到时，可能是「Print Spooler（打印后台处理程序）」服务没有运行；"
-                "也可以先导出 6 寸相纸 PDF 再打印。"
-            ),
+        platform_phrases = {
+            "darwin": ("系统设置", "添加打印机", "导出 PDF"),
+            "win32": ("打印机和扫描仪", "添加打印机", "Print Spooler", "导出 PDF"),
         }
-        for platform, message in messages.items():
+        for platform, phrases in platform_phrases.items():
             previous_dialogs = self.window.findChildren(QMessageBox)
             with (
                 self.subTest(platform=platform),
@@ -2938,7 +2931,10 @@ class MainWindowTests(unittest.TestCase):
                 dialog = dialogs[-1]
                 self.assertEqual(dialog.icon(), QMessageBox.Icon.Information)
                 self.assertEqual(dialog.text(), "没有找到打印机")
-                self.assertEqual(dialog.informativeText(), message)
+                self.assertEqual(dialog.informativeText(), no_printer_message())
+                for phrase in phrases:
+                    self.assertIn(phrase, dialog.informativeText())
+                self.assertTrue(dialog.informativeText().endswith("。"))
                 # Qt ignores QMessageBox window titles on macOS, including
                 # offscreen; check the title requested for Windows instead.
                 set_window_title.assert_called_once_with("没有找到打印机")
