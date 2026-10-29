@@ -926,7 +926,10 @@ class MainWindow(QMainWindow):
             "重置照片角度、裁剪方向和 AI 裁剪框"
         )
         self.reset_crop_button.setToolTip("恢复原始照片和 AI 初始裁剪位置")
-        self.reset_crop_button.setFixedWidth(44)
+        self.reset_crop_button.setMinimumWidth(44)
+        self.reset_crop_button.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         self.reset_crop_button.setEnabled(False)
 
         self.photo_rotation_control = QFrame()
