@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
 
@@ -74,8 +75,68 @@ CONTROL_ICON_PATHS = {
 }
 
 
+# The near-white strokes drawn at this opacity over the window and card
+# surfaces land on the disabled_text grey, so a disabled icon fades exactly as
+# far as the disabled label beside it.
+DISABLED_ICON_OPACITY = 0.38
+
+
 def _icon_url(name: str) -> str:
     return CONTROL_ICON_PATHS[name].as_posix()
+
+
+class _FadingIconEngine(QIconEngine):
+    """Draw an icon file, faded rather than recoloured when disabled.
+
+    Qt derives a disabled icon by remapping its grey levels toward the window
+    colour, which turns these near-white strokes pure white: disabled buttons
+    looked brighter than enabled ones.
+    """
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self._path = path
+        self._icon = QIcon(str(path))
+
+    def scaledPixmap(
+        self,
+        size: QSize,
+        mode: QIcon.Mode,
+        state: QIcon.State,
+        scale: float,
+    ) -> QPixmap:
+        pixmap = self._icon.pixmap(size, scale, QIcon.Mode.Normal, state)
+        if mode != QIcon.Mode.Disabled or pixmap.isNull():
+            return pixmap
+        faded = QPixmap(pixmap.size())
+        faded.setDevicePixelRatio(pixmap.devicePixelRatio())
+        faded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(faded)
+        painter.setOpacity(DISABLED_ICON_OPACITY)
+        painter.drawPixmap(0, 0, pixmap)
+        painter.end()
+        return faded
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def paint(
+        self,
+        painter: QPainter,
+        rect: QRect,
+        mode: QIcon.Mode,
+        state: QIcon.State,
+    ) -> None:
+        scale = painter.device().devicePixelRatioF()
+        painter.drawPixmap(rect, self.scaledPixmap(rect.size(), mode, state, scale))
+
+    def clone(self) -> QIconEngine:
+        return _FadingIconEngine(self._path)
+
+
+def control_icon(name: str) -> QIcon:
+    """The named control icon, which fades like text when disabled."""
+    return QIcon(_FadingIconEngine(CONTROL_ICON_PATHS[name]))
 
 
 APP_STYLESHEET = f"""

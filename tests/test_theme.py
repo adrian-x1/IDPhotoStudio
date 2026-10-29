@@ -113,6 +113,40 @@ class ThemeTests(unittest.TestCase):
             with self.subTest(icon=path.name):
                 self.assertTrue(path.is_file())
 
+    def test_control_icons_fade_when_disabled_instead_of_brightening(
+        self,
+    ) -> None:
+        import numpy as np
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QIcon, QImage
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.instance() or QApplication([])
+        theme = self.load_theme()
+        icon = theme.control_icon("trash")
+
+        def peak_pixel(mode: QIcon.Mode, scale: float) -> np.ndarray:
+            image = icon.pixmap(QSize(16, 16), scale, mode).toImage()
+            self.assertEqual(image.width(), round(16 * scale))
+            image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+            pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+                image.height(), image.bytesPerLine() // 4, 4
+            )[:, : image.width()]
+            flat = pixels.reshape(-1, 4)
+            return flat[flat[:, 3].argmax()].astype(float)
+
+        for scale in (1.0, 2.0):
+            with self.subTest(scale=scale):
+                normal = peak_pixel(QIcon.Mode.Normal, scale)
+                disabled = peak_pixel(QIcon.Mode.Disabled, scale)
+                self.assertAlmostEqual(
+                    disabled[3] / normal[3],
+                    theme.DISABLED_ICON_OPACITY,
+                    delta=0.02,
+                )
+                # Same stroke colour, only fainter: not remapped toward white.
+                np.testing.assert_allclose(disabled[:3], normal[:3], atol=4)
+
     def test_quiet_actions_stay_borderless_across_visual_states(self) -> None:
         theme = self.load_theme()
         stylesheet = theme.APP_STYLESHEET

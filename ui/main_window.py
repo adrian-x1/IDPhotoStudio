@@ -28,7 +28,6 @@ from PySide6.QtGui import (
     QDropEvent,
     QFocusEvent,
     QFontMetrics,
-    QIcon,
     QKeySequence,
     QLinearGradient,
     QPainter,
@@ -104,8 +103,8 @@ from ui.printing import PrintOutcome, print_sheet
 from ui.theme import (
     APP_TITLE_GRADIENT,
     COLORS,
-    CONTROL_ICON_PATHS,
     apply_theme,
+    control_icon,
 )
 
 
@@ -416,7 +415,7 @@ class SpacingSpinBox(QDoubleSpinBox):
 
         self.reset_button = QToolButton(self)
         self.reset_button.setProperty("resetKnob", True)
-        self.reset_button.setIcon(QIcon(str(CONTROL_ICON_PATHS["reset_spin"])))
+        self.reset_button.setIcon(control_icon("reset_spin"))
         self.reset_button.setIconSize(QSize(self.KNOB_ICON_PX, self.KNOB_ICON_PX))
         self.reset_button.setToolTip(reset_tooltip)
         self.reset_button.setAccessibleName(reset_tooltip)
@@ -841,7 +840,7 @@ class MainWindow(QMainWindow):
         self.clear_photo_button = QPushButton("")
         self.clear_photo_button.setProperty("variant", "quiet")
         self.clear_photo_button.setIcon(
-            QIcon(str(CONTROL_ICON_PATHS["trash"]))
+            control_icon("trash")
         )
         self.clear_photo_button.setIconSize(QSize(16, 16))
         self.clear_photo_button.setAccessibleName("清除照片")
@@ -869,7 +868,7 @@ class MainWindow(QMainWindow):
         self.rotate_photo_left_button = QPushButton("")
         self.rotate_photo_left_button.setProperty("segmentItem", True)
         self.rotate_photo_left_button.setIcon(
-            QIcon(str(CONTROL_ICON_PATHS["rotate_left"]))
+            control_icon("rotate_left")
         )
         self.rotate_photo_left_button.setIconSize(QSize(16, 16))
         self.rotate_photo_left_button.setAccessibleName(
@@ -895,7 +894,7 @@ class MainWindow(QMainWindow):
         self.rotate_photo_right_button = QPushButton("")
         self.rotate_photo_right_button.setProperty("segmentItem", True)
         self.rotate_photo_right_button.setIcon(
-            QIcon(str(CONTROL_ICON_PATHS["rotate_right"]))
+            control_icon("rotate_right")
         )
         self.rotate_photo_right_button.setIconSize(QSize(16, 16))
         self.rotate_photo_right_button.setAccessibleName(
@@ -1144,7 +1143,7 @@ class MainWindow(QMainWindow):
     def _history_button(icon: str, accessible_name: str) -> QPushButton:
         button = QPushButton("")
         button.setProperty("variant", "quiet")
-        button.setIcon(QIcon(str(CONTROL_ICON_PATHS[icon])))
+        button.setIcon(control_icon(icon))
         button.setIconSize(QSize(16, 16))
         button.setAccessibleName(accessible_name)
         button.setFixedSize(32, 32)
