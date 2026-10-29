@@ -78,7 +78,7 @@ from ui.main_window import (
 )
 from ui.theme import APP_TITLE_GRADIENT
 from ui.printing import PrintOutcome
-from ui.export_dialog import AdvancedExportOptions
+from ui.export_dialog import AdvancedExportDialog, AdvancedExportOptions
 
 
 class MainWindowTests(unittest.TestCase):
@@ -1094,6 +1094,36 @@ class MainWindowTests(unittest.TestCase):
 
         self.select_custom_pixel_spec()
         self.assertIn("px", self.window.warning_label.text())
+
+    def test_advanced_export_keeps_custom_pixels_exact(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.select_custom_pixel_spec()
+        self.type_into(self.window.custom_pixel_width_spin, "480")
+        self.type_into(self.window.custom_pixel_height_spin, "640")
+        destination = Path(self.temp_dir.name) / "advanced.jpg"
+
+        with (
+            patch(
+                "ui.main_window.AdvancedExportDialog",
+                wraps=AdvancedExportDialog,
+            ) as dialog_class,
+            patch.object(
+                AdvancedExportDialog,
+                "exec",
+                return_value=QDialog.DialogCode.Accepted,
+            ),
+            patch(
+                "ui.main_window.QFileDialog.getSaveFileName",
+                return_value=(str(destination), ""),
+            ),
+        ):
+            self.window.advanced_export_action.trigger()
+
+        self.assertEqual(
+            dialog_class.call_args.kwargs["fixed_pixel_size"], (480, 640)
+        )
+        with Image.open(destination) as exported:
+            self.assertEqual(exported.size, (480, 640))
 
     def test_custom_pixel_size_uses_pixels_in_all_export_default_names(
         self,
@@ -2541,6 +2571,7 @@ class MainWindowTests(unittest.TestCase):
 
         dialog_kwargs = dialog_class.call_args.kwargs
         self.assertEqual(dialog_kwargs["photo_size_mm"], (25, 35))
+        self.assertIsNone(dialog_kwargs["fixed_pixel_size"])
         self.assertNotIn("sheet_images", dialog_kwargs)
         self.assertNotIn("sheet_size_mm", dialog_kwargs)
         self.assertNotIn("cut_lines_checked", dialog_kwargs)

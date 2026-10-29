@@ -41,6 +41,7 @@ class AdvancedExportDialog(QDialog):
         *,
         photo_image: Image.Image,
         photo_size_mm: tuple[float, float],
+        fixed_pixel_size: tuple[int, int] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -115,6 +116,15 @@ class AdvancedExportDialog(QDialog):
         )
         self.dpi_note.setObjectName("dialogNote")
         self.dpi_note.setWordWrap(True)
+        if fixed_pixel_size is not None:
+            # Any DPI other than the native 300 would resample the photo away
+            # from the exact pixels the user entered.
+            self.dpi_combo.setEnabled(False)
+            width_px, height_px = fixed_pixel_size
+            self.dpi_note.setText(
+                f"自定义像素规格固定导出 {width_px}×{height_px} px，"
+                "DPI 不可调整。"
+            )
         root.addWidget(self.dpi_note)
 
         self.button_box = QDialogButtonBox(

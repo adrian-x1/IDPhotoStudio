@@ -8,6 +8,8 @@ from PIL import Image
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from core.export import resample_to_dpi
+from core.units import px_to_mm
 from ui.export_dialog import ESTIMATE_DEBOUNCE_MS, AdvancedExportDialog
 
 
@@ -34,6 +36,7 @@ class AdvancedExportDialogTests(unittest.TestCase):
         self.assertEqual(options.format, "JPG")
         self.assertEqual(options.quality, 95)
         self.assertEqual(options.dpi, 300)
+        self.assertTrue(self.dialog.dpi_combo.isEnabled())
         self.assertEqual(self.dialog.quality_stack.currentIndex(), 0)
         self.assertIn("600 DPI 只是放大", self.dialog.dpi_note.text())
 
@@ -71,6 +74,23 @@ class AdvancedExportDialogTests(unittest.TestCase):
         image, size = self.dialog.selected_image_and_size()
         self.assertIs(image, self.photo)
         self.assertEqual(size, (25, 35))
+
+    def test_fixed_pixel_size_locks_dpi_at_native_300(self) -> None:
+        dialog = AdvancedExportDialog(
+            photo_image=Image.new("RGB", (480, 640), "white"),
+            photo_size_mm=(px_to_mm(480), px_to_mm(640)),
+            fixed_pixel_size=(480, 640),
+        )
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertFalse(dialog.dpi_combo.isEnabled())
+        self.assertEqual(dialog.options().dpi, 300)
+        self.assertIn("480×640 px", dialog.dpi_note.text())
+        image, (width_mm, height_mm) = dialog.selected_image_and_size()
+        prepared = resample_to_dpi(
+            image, width_mm, height_mm, dialog.options().dpi
+        )
+        self.assertEqual(prepared.size, (480, 640))
 
     def test_rapid_parameter_changes_debounce_one_estimate(self) -> None:
         prepared = Image.new("RGB", (100, 100), "white")

@@ -1278,9 +1278,15 @@ class MainWindow(QMainWindow):
             target.height_mm,
         )
 
+        fixed_pixel_size = (
+            (self._custom_width_px, self._custom_height_px)
+            if self._is_custom_pixel_spec()
+            else None
+        )
         dialog = AdvancedExportDialog(
             photo_image=photo_image,
             photo_size_mm=(target.width_mm, target.height_mm),
+            fixed_pixel_size=fixed_pixel_size,
             parent=self,
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:

@@ -429,6 +429,11 @@ QComboBox:hover {{
     background: {COLORS["control_hover"]};
 }}
 
+QComboBox:disabled {{
+    color: {COLORS["disabled_text"]};
+    background: {COLORS["control"]};
+}}
+
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
