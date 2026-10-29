@@ -9,13 +9,20 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 
+# Three depths: the window sits darkest, cards rise above it, and photos rest
+# on recessed stages cut back down to window depth, like prints on a light
+# table.  Card edges stay softer than control borders so the controls, not the
+# containers, catch the eye.
 COLORS = {
-    "background": "#17181A",
-    "surface": "#1F2124",
-    "surface_muted": "#282B2F",
-    "control": "#282B2F",
-    "control_hover": "#31353A",
-    "preview_background": "#1F2124",
+    "background": "#111214",
+    "surface": "#1B1D20",
+    "surface_muted": "#26292D",
+    "control": "#26292D",
+    "control_hover": "#30343A",
+    "preview_background": "#131416",
+    "stage_border": "#24272B",
+    "card_border": "#26292D",
+    "drop_zone": "#44484E",
     "text": "#E8E6E3",
     "muted_text": "#9A9A96",
     "disabled_text": "#666865",
@@ -96,8 +103,15 @@ QWidget#headerPanel {{
 
 QFrame[card="true"] {{
     background: {COLORS["surface"]};
-    border: 1px solid {COLORS["border"]};
+    border: 1px solid {COLORS["card_border"]};
     border-radius: 12px;
+}}
+
+QFrame#panelDivider {{
+    min-height: 1px;
+    max-height: 1px;
+    background: {COLORS["card_border"]};
+    border: 0;
 }}
 
 QFrame#outputSeparator {{
@@ -171,6 +185,14 @@ QLabel#countNumber {{
     font-weight: 700;
 }}
 
+/* Before there is a sheet the dash is a placeholder, not a result; at 64px
+   bold in the accent colour it read as a stray amber bar. */
+QLabel#countNumber[empty="true"] {{
+    color: {COLORS["disabled_text"]};
+    font-size: 40px;
+    font-weight: 300;
+}}
+
 /* A custom 10x10mm spec fits 117 photos, and three digits at 64px overflow the
    76px counter column -- both edges of the number get clipped.  Only the fixed
    built-in specs stay inside two digits. */
@@ -191,27 +213,37 @@ QLabel#paperPreview {{
 
 QFrame#statusBar {{
     background: transparent;
-    border-top: 1px solid {COLORS["border"]};
+    border-top: 1px solid {COLORS["card_border"]};
 }}
 
 QLabel#warningLabel {{
     color: {COLORS["warning_text"]};
     background: {COLORS["warning_background"]};
     border: 1px solid {COLORS["warning_border"]};
+    border-left: 3px solid {COLORS["primary"]};
     border-radius: 8px;
-    padding: 7px 10px;
+    padding: 7px 12px;
 }}
 
 QLabel#warningLabel[severity="error"] {{
     color: {COLORS["error_text"]};
     background: rgba(224, 82, 82, 20);
     border: 1px solid rgba(224, 82, 82, 72);
+    border-left: 3px solid {COLORS["error"]};
 }}
 
-QWidget#previewCanvas {{
+/* Recessed stages under every photo.  The crop view keeps its own contents
+   margins; the label previews get theirs from the padding here. */
+QWidget#previewCanvas,
+QFrame#sheetContent {{
     color: {COLORS["muted_text"]};
     background: {COLORS["preview_background"]};
-    border: 0;
+    border: 1px solid {COLORS["stage_border"]};
+    border-radius: 8px;
+}}
+
+QLabel#previewCanvas {{
+    padding: 10px;
 }}
 
 QPushButton {{
@@ -532,18 +564,21 @@ QDoubleSpinBox::down-arrow {{
     height: 5px;
 }}
 
+/* The background choices sit inside the same segmented container as the
+   crop orientation toggle, so the two read as one family of control. */
 QRadioButton[segment="true"] {{
-    min-height: 34px;
+    min-height: 30px;
     padding: 0 9px;
     spacing: 6px;
-    color: {COLORS["text"]};
-    background: {COLORS["control"]};
-    border: 1px solid {COLORS["border"]};
-    border-radius: 0;
+    color: {COLORS["muted_text"]};
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
     font-size: 11px;
 }}
 
 QRadioButton[segment="true"]:hover {{
+    color: {COLORS["text"]};
     background: {COLORS["control_hover"]};
 }}
 
@@ -551,16 +586,6 @@ QRadioButton[segment="true"]:checked {{
     color: {COLORS["text"]};
     background: rgba(232, 176, 75, 31);
     border: 1px solid {COLORS["primary"]};
-}}
-
-QRadioButton#backgroundOriginal {{
-    border-top-left-radius: 8px;
-    border-bottom-left-radius: 8px;
-}}
-
-QRadioButton#backgroundRed {{
-    border-top-right-radius: 8px;
-    border-bottom-right-radius: 8px;
 }}
 
 QRadioButton#backgroundOriginal::indicator {{

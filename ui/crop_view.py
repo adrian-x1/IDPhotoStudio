@@ -41,6 +41,8 @@ class CropView(QWidget):
     FRAME_OPACITY = 0.70
     CORNER_MARK_LENGTH = 18.0
     CORNER_MARK_WIDTH = 2.5
+    # Keeps the photo off the rounded stage edge drawn by the theme.
+    STAGE_INSET = 10
     EMPTY_TITLE = "拖入照片"
     EMPTY_HELPER = "或点击选择 JPG / PNG / WEBP 等"
 
@@ -67,6 +69,12 @@ class CropView(QWidget):
 
         self.setMinimumSize(160, 220)
         self.setObjectName("previewCanvas")
+        self.setContentsMargins(
+            self.STAGE_INSET,
+            self.STAGE_INSET,
+            self.STAGE_INSET,
+            self.STAGE_INSET,
+        )
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("原图裁剪框")
@@ -238,6 +246,18 @@ class CropView(QWidget):
 
     def _paint_empty_state(self, painter: QPainter) -> None:
         painter.save()
+        # Drawn rather than styled: Qt renders a 1px dashed stylesheet border
+        # as faint dots that read as a glitch, not as a place to drop a photo.
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        drop_zone_pen = QPen(QColor(COLORS["drop_zone"]), 1.5)
+        drop_zone_pen.setDashPattern([4.0, 3.0])
+        painter.setPen(drop_zone_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(
+            QRectF(self.contentsRect()).adjusted(0.75, 0.75, -0.75, -0.75),
+            8.0,
+            8.0,
+        )
         icon_size = 40
         icon_top = self.rect().center().y() - 56
         icon_left = self.rect().center().x() - icon_size // 2
@@ -287,7 +307,13 @@ class CropView(QWidget):
             width,
             height,
         )
-        painter.fillRect(badge, QColor(COLORS["surface_muted"]))
+        # Sits on the photo itself, so it needs to read over any colour.
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 165))
+        painter.drawRoundedRect(badge, 5.0, 5.0)
+        painter.restore()
         color_name = (
             COLORS["warning_text"]
             if self.crop_size_is_insufficient

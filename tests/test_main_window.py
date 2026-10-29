@@ -2373,6 +2373,14 @@ class MainWindowTests(unittest.TestCase):
 
         open_dialog.assert_called_once()
 
+    def test_empty_sheet_count_is_styled_as_a_placeholder(self) -> None:
+        self.assertEqual(self.window.count_number_label.text(), "—")
+        self.assertTrue(self.window.count_number_label.property("empty"))
+
+        self.assertTrue(self.load_portrait())
+        self.assertEqual(self.window.count_number_label.text(), "12")
+        self.assertFalse(self.window.count_number_label.property("empty"))
+
     def test_header_contains_restructured_export_menu_actions(self) -> None:
         header = getattr(self.window, "header_panel", None)
         separator = getattr(self.window, "header_separator", None)

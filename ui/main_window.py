@@ -698,14 +698,21 @@ class MainWindow(QMainWindow):
             self.background_group.addButton(radio)
         self.original_background_radio.setChecked(True)
 
-        self.background_selector = QWidget()
+        self.background_selector = QFrame()
         self.background_selector.setObjectName("backgroundSelector")
+        self.background_selector.setProperty("segmentedControl", True)
         background_layout = QHBoxLayout(self.background_selector)
-        background_layout.setContentsMargins(0, 0, 0, 0)
+        background_layout.setContentsMargins(1, 1, 1, 1)
         background_layout.setSpacing(0)
         for radio, _ in background_radios:
             background_layout.addWidget(radio, 1)
         parameter_rows.addWidget(self.background_selector)
+        parameter_rows.addSpacing(8)
+
+        # Above: what the photo is.  Below: how it is laid out on the sheet.
+        self.parameter_group_divider = QFrame()
+        self.parameter_group_divider.setObjectName("panelDivider")
+        parameter_rows.addWidget(self.parameter_group_divider)
         parameter_rows.addSpacing(4)
 
         parameter_rows.addWidget(self._field_label("间距"))
@@ -876,6 +883,7 @@ class MainWindow(QMainWindow):
         self.count_number_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.count_number_label.setAccessibleName("排版张数数字")
         self.count_number_label.setProperty("wide", False)
+        self.count_number_label.setProperty("empty", True)
         self.count_unit_label = QLabel("张")
         self.count_unit_label.setObjectName("countUnit")
         self.count_unit_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -892,10 +900,10 @@ class MainWindow(QMainWindow):
         count_layout.addStretch(1)
         count_layout.addWidget(self.count_label)
 
-        sheet_content = QWidget()
+        sheet_content = QFrame()
         sheet_content.setObjectName("sheetContent")
         sheet_layout = QHBoxLayout(sheet_content)
-        sheet_layout.setContentsMargins(0, 0, 0, 0)
+        sheet_layout.setContentsMargins(12, 12, 12, 12)
         sheet_layout.setSpacing(12)
         sheet_layout.addWidget(self.sheet_preview, 1)
         sheet_layout.addWidget(count_display)
@@ -2140,14 +2148,19 @@ class MainWindow(QMainWindow):
     def _set_count_number(self, text: str) -> None:
         """Shrink the digits once they no longer fit the counter column."""
         self.count_number_label.setText(text)
-        wide = len(text) > 2
-        if self.count_number_label.property("wide") == wide:
+        self._set_style_property(self.count_number_label, "wide", len(text) > 2)
+        self._set_style_property(self.count_number_label, "empty", text == "—")
+
+    @staticmethod
+    def _set_style_property(widget: QWidget, name: str, value: object) -> None:
+        """Set a property the stylesheet selects on, restyling only on change."""
+        if widget.property(name) == value:
             return
-        self.count_number_label.setProperty("wide", wide)
-        style = self.count_number_label.style()
-        style.unpolish(self.count_number_label)
-        style.polish(self.count_number_label)
-        self.count_number_label.update()
+        widget.setProperty(name, value)
+        style = widget.style()
+        style.unpolish(widget)
+        style.polish(widget)
+        widget.update()
 
     def _clear_processed_previews(self, *, keep_face: bool = False) -> None:
         if not keep_face:

@@ -31,7 +31,10 @@ class CropViewTests(unittest.TestCase):
         self.image = Image.new("RGB", (1000, 1200), (80, 100, 120))
         self.auto_box = CropBox(200, 200, 600, 760)
         self.view = CropView()
-        self.view.resize(500, 600)
+        # A 500x600 content area keeps the image at exactly half scale, so
+        # widget drags map to whole image pixels.
+        inset = 2 * CropView.STAGE_INSET
+        self.view.resize(500 + inset, 600 + inset)
         self.view.show()
         self.target = TargetSize(25, 35)
         self.view.set_content(

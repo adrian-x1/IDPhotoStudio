@@ -37,10 +37,10 @@ class ThemeTests(unittest.TestCase):
         theme = self.load_theme()
 
         expected = {
-            "background": "#17181A",
-            "surface": "#1F2124",
-            "control": "#282B2F",
-            "control_hover": "#31353A",
+            "background": "#111214",
+            "surface": "#1B1D20",
+            "control": "#26292D",
+            "control_hover": "#30343A",
             "border": "#34383D",
             "text": "#E8E6E3",
             "muted_text": "#9A9A96",
@@ -66,6 +66,20 @@ class ThemeTests(unittest.TestCase):
             contrast_ratio(theme.COLORS["background"], theme.COLORS["primary"]),
             4.5,
         )
+
+    def test_surfaces_step_from_window_to_card_to_recessed_stage(self) -> None:
+        theme = self.load_theme()
+        luminance = {
+            name: relative_luminance(theme.COLORS[name])
+            for name in ("background", "preview_background", "surface")
+        }
+
+        self.assertLess(luminance["background"], luminance["surface"])
+        self.assertLess(luminance["preview_background"], luminance["surface"])
+        stylesheet = theme.APP_STYLESHEET
+        start = stylesheet.index('QFrame[card="true"] {')
+        card_block = stylesheet[start : stylesheet.index("}", start)]
+        self.assertIn(f'border: 1px solid {theme.COLORS["card_border"]}', card_block)
 
     def test_native_controls_are_fully_redrawn(self) -> None:
         theme = self.load_theme()

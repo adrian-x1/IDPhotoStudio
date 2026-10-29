@@ -100,7 +100,9 @@ class AdvancedExportDialog(QDialog):
         self.quality_value_label = QLabel("95")
         self.quality_value_label.setObjectName("numericValue")
         self.quality_value_label.setMinimumWidth(28)
-        self.quality_value_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.quality_value_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         quality_layout.addWidget(self.quality_slider, 1)
         quality_layout.addWidget(self.quality_value_label)
         quality_rows.addLayout(quality_layout)
