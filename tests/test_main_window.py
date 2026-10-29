@@ -51,15 +51,22 @@ from core.crop import (
     calculate_crop_box,
 )
 from core.detect import FaceDetectionResult
-from core.layout import CUSTOM_SIZE_MAX_MM, CUSTOM_SIZE_MIN_MM, compose_sheet
+from core.layout import (
+    CUSTOM_SIZE_MAX_MM,
+    CUSTOM_SIZE_MIN_MM,
+    compose_sheet,
+    solve_layout,
+)
 from core.metrics import POSE_WARNING_THRESHOLD_DEGREES
+from core.units import px_to_mm
 from ui.main_window import (
     APP_NAME,
     RainbowTitleLabel,
     SegmentRadioButton,
     APP_TITLE_HTML,
-    CUSTOM_SIZE_ENTRY_MAX_MM,
+    CUSTOM_SIZE_ENTRY_MAX,
     DEFAULT_SPACING_MM,
+    CUSTOM_PIXEL_SPEC_LABEL,
     CUSTOM_SIZE_PLACEHOLDER,
     CUSTOM_SPEC_LABEL,
     IMAGE_FILE_FILTER,
@@ -119,6 +126,10 @@ class MainWindowTests(unittest.TestCase):
 
     def select_custom_spec(self) -> None:
         self.window.spec_combo.setCurrentText(CUSTOM_SPEC_LABEL)
+        self.app.processEvents()
+
+    def select_custom_pixel_spec(self) -> None:
+        self.window.spec_combo.setCurrentText(CUSTOM_PIXEL_SPEC_LABEL)
         self.app.processEvents()
 
     def commit_custom_size(self, spinbox, value: float) -> None:
@@ -972,6 +983,143 @@ class MainWindowTests(unittest.TestCase):
             ],
         )
 
+    def test_custom_pixel_size_is_its_own_spec_option(self) -> None:
+        combo = self.window.spec_combo
+        self.assertEqual(
+            [combo.itemText(index) for index in range(combo.count())][-2:],
+            ["自定义尺寸", "自定义像素"],
+        )
+
+        self.select_custom_pixel_spec()
+        self.assertTrue(self.window.custom_pixel_row.isVisible())
+        self.assertFalse(self.window.custom_size_row.isVisible())
+        self.assertEqual(self.window.custom_pixel_width_spin.decimals(), 0)
+        self.assertEqual(self.window.custom_pixel_width_spin.text(), "")
+
+        self.select_custom_spec()
+        self.assertTrue(self.window.custom_size_row.isVisible())
+        self.assertFalse(self.window.custom_pixel_row.isVisible())
+
+        combo.setCurrentText("一寸")
+        self.app.processEvents()
+        self.assertFalse(self.window.custom_size_row.isVisible())
+        self.assertFalse(self.window.custom_pixel_row.isVisible())
+
+    def test_custom_pixel_size_crops_at_its_ratio_and_exports_exact_pixels(
+        self,
+    ) -> None:
+        self.assertTrue(self.load_portrait())
+        self.select_custom_pixel_spec()
+        self.type_into(self.window.custom_pixel_width_spin, "480")
+        self.assertIsNone(self.window.crop_view.crop_box)
+        self.type_into(self.window.custom_pixel_height_spin, "640")
+
+        self.assertEqual(self.window._custom_width_px, 480)
+        self.assertEqual(self.window._custom_height_px, 640)
+        box = self.window.crop_view.crop_box
+        self.assertIsNotNone(box)
+        self.assertAlmostEqual(box.width / box.height, 480 / 640)
+        self.assertEqual(
+            self.window.sheet_layout,
+            solve_layout(px_to_mm(480), px_to_mm(640)),
+        )
+        self.assertFalse(self.window.crop_orientation_control.isEnabled())
+        self.assertEqual(
+            self.window.crop_orientation_control.toolTip(),
+            "自定义像素请直接调整宽高",
+        )
+
+        for action, name in (
+            (self.window.export_photo_jpeg_action, "photo.jpg"),
+            (self.window.export_photo_png_action, "photo.png"),
+        ):
+            with self.subTest(name=name):
+                destination = Path(self.temp_dir.name) / name
+                with patch(
+                    "ui.main_window.QFileDialog.getSaveFileName",
+                    return_value=(str(destination), ""),
+                ):
+                    action.trigger()
+                with Image.open(destination) as exported:
+                    self.assertEqual(exported.size, (480, 640))
+
+    def test_out_of_range_custom_pixel_size_is_reported_in_pixels(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.select_custom_pixel_spec()
+        self.type_into(self.window.custom_pixel_width_spin, "480")
+        self.type_into(self.window.custom_pixel_height_spin, "640")
+        committed_box = self.window.crop_view.crop_box
+
+        for typed in ("100", "2000"):
+            with self.subTest(typed=typed):
+                self.type_into(self.window.custom_pixel_width_spin, typed)
+                self.assertEqual(self.window._custom_width_px, 480)
+                self.assertTrue(
+                    self.window.custom_pixel_width_spin.property("invalid")
+                )
+                self.assertEqual(
+                    self.window.warning_label.text(),
+                    "宽度需在 118 - 1795 px 之间",
+                )
+                self.assertEqual(
+                    self.window.warning_label.property("severity"), "error"
+                )
+                self.assertEqual(self.window.crop_view.crop_box, committed_box)
+
+        self.type_into(self.window.custom_pixel_width_spin, "1795")
+        self.assertEqual(self.window._custom_width_px, 1795)
+        self.assertFalse(
+            self.window.custom_pixel_width_spin.property("invalid")
+        )
+        self.assertEqual(self.window._custom_pixel_size_error, "")
+
+    def test_custom_pixel_and_millimetre_sizes_are_kept_apart(self) -> None:
+        self.assertTrue(self.load_portrait())
+        self.select_custom_spec()
+        self.type_into(self.window.custom_width_spin, "35")
+        self.type_into(self.window.custom_height_spin, "50")
+        millimetre_box = self.window.crop_view.crop_box
+
+        self.select_custom_pixel_spec()
+        self.assertEqual(self.window.custom_pixel_width_spin.text(), "")
+        self.assertIsNone(self.window.crop_view.crop_box)
+        self.assertEqual(self.window.status_label.text(), "请填写自定义宽高")
+        self.type_into(self.window.custom_pixel_width_spin, "100")
+        self.assertIn("px", self.window.warning_label.text())
+
+        self.select_custom_spec()
+        self.assertEqual(self.window.warning_label.text(), "")
+        self.assertEqual(self.window._custom_width_mm, 35)
+        self.assertEqual(self.window.crop_view.crop_box, millimetre_box)
+
+        self.select_custom_pixel_spec()
+        self.assertIn("px", self.window.warning_label.text())
+
+    def test_custom_pixel_size_uses_pixels_in_all_export_default_names(
+        self,
+    ) -> None:
+        self.assertTrue(self.load_portrait())
+        self.select_custom_pixel_spec()
+        self.type_into(self.window.custom_pixel_width_spin, "480")
+        self.type_into(self.window.custom_pixel_height_spin, "640")
+        actions = (
+            self.window.export_photo_jpeg_action,
+            self.window.export_photo_pdf_action,
+            self.window.export_sheet_png_action,
+        )
+
+        with patch(
+            "ui.main_window.QFileDialog.getSaveFileName",
+            return_value=("", ""),
+        ) as save_dialog:
+            for action in actions:
+                action.trigger()
+
+        self.assertEqual(
+            [dialog_call.args[2] for dialog_call in save_dialog.call_args_list],
+            ["480x640px.jpg", "480x640px.pdf", "480x640px_4R.png"],
+        )
+
     def click_size_field(self, spinbox) -> None:
         line_edit = spinbox.lineEdit()
         QTest.mouseClick(
@@ -1148,7 +1296,7 @@ class MainWindowTests(unittest.TestCase):
     def test_entry_range_never_rejects_a_keystroke_below_its_maximum(self) -> None:
         spinbox = self.window.custom_width_spin
         self.assertGreater(spinbox.maximum(), CUSTOM_SIZE_MAX_MM)
-        self.assertEqual(spinbox.maximum(), CUSTOM_SIZE_ENTRY_MAX_MM)
+        self.assertEqual(spinbox.maximum(), CUSTOM_SIZE_ENTRY_MAX)
 
         self.select_custom_spec()
         line_edit = spinbox.lineEdit()

@@ -19,6 +19,12 @@ class UnitConversionTests(unittest.TestCase):
         one_inch_mm = 254 / 10
         self.assertAlmostEqual(px_to_mm(300), one_inch_mm)
 
+    def test_pixels_survive_a_round_trip_through_millimetres(self) -> None:
+        # Custom pixel sizes are stored as millimetres and rendered back with
+        # mm_to_px, so every exported photo depends on this being exact.
+        for pixels in range(1, 10_001):
+            self.assertEqual(mm_to_px(px_to_mm(pixels)), pixels)
+
 
 if __name__ == "__main__":
     unittest.main()

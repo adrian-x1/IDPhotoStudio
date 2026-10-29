@@ -81,7 +81,9 @@ from core.export import (
 )
 from core.layout import (
     CUSTOM_SIZE_MAX_MM,
+    CUSTOM_SIZE_MAX_PX,
     CUSTOM_SIZE_MIN_MM,
+    CUSTOM_SIZE_MIN_PX,
     LayoutResult,
     LayoutTooLargeError,
     compose_sheet,
@@ -89,6 +91,7 @@ from core.layout import (
 )
 from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
+from core.units import px_to_mm
 from ui.crop_view import CropView
 from ui.export_dialog import AdvancedExportDialog
 from ui.matting_worker import MattingWorker
@@ -106,11 +109,16 @@ APP_NAME = "ID Photo Studio"
 # "Studio" drops to a light weight against the 600 set in the theme, so the
 # wordmark reads as one phrase with a quiet tail rather than two shouted words.
 APP_TITLE_HTML = 'ID Photo<span style="font-weight:300;"> Studio</span>'
-CUSTOM_SPEC_LABEL = "自定义"
+CUSTOM_SPEC_LABEL = "自定义尺寸"
+CUSTOM_PIXEL_SPEC_LABEL = "自定义像素"
+CUSTOM_SIZE_LIMITS = {
+    "mm": (CUSTOM_SIZE_MIN_MM, CUSTOM_SIZE_MAX_MM),
+    "px": (CUSTOM_SIZE_MIN_PX, CUSTOM_SIZE_MAX_PX),
+}
 CUSTOM_SIZE_PLACEHOLDER = "--"
 # Wide enough that the widget never rejects a keystroke on its own; the real
 # bounds live in core.layout and are enforced when the value is committed.
-CUSTOM_SIZE_ENTRY_MAX_MM = 9999.0
+CUSTOM_SIZE_ENTRY_MAX = 9999.0
 EMPTY_COUNT_TEXT = "共 — 张"
 DEFAULT_SPACING_MM = 1.0
 SUPPORTED_IMAGE_SUFFIXES = (
@@ -384,7 +392,7 @@ class SpacingSpinBox(QDoubleSpinBox):
 
 
 class CustomSizeSpinBox(QDoubleSpinBox):
-    """Millimetre entry whose empty text means "not filled in yet".
+    """Millimetre or pixel entry whose empty text means "not filled in yet".
 
     A plain ``QDoubleSpinBox`` policed the custom bounds through its own range,
     which made the widget swallow keystrokes instead of reporting a mistake:
@@ -394,10 +402,11 @@ class CustomSizeSpinBox(QDoubleSpinBox):
     field can be cleared back to the unfilled state.
     """
 
-    def __init__(self, accessible_name: str) -> None:
+    def __init__(self, accessible_name: str, unit: str = "mm") -> None:
         super().__init__()
-        self.setRange(0.0, CUSTOM_SIZE_ENTRY_MAX_MM)
-        self.setDecimals(1)
+        self._minimum, self._maximum = CUSTOM_SIZE_LIMITS[unit]
+        self.setRange(0.0, CUSTOM_SIZE_ENTRY_MAX)
+        self.setDecimals(1 if unit == "mm" else 0)
         self.setSingleStep(1.0)
         self.setKeyboardTracking(False)
         self.setAccessibleName(accessible_name)
@@ -426,12 +435,10 @@ class CustomSizeSpinBox(QDoubleSpinBox):
         """Keep the arrows inside the valid band so they never produce an error."""
         if self.value() == 0.0:
             if steps > 0:
-                self.setValue(CUSTOM_SIZE_MIN_MM)
+                self.setValue(self._minimum)
             return
         super().stepBy(steps)
-        self.setValue(
-            min(max(self.value(), CUSTOM_SIZE_MIN_MM), CUSTOM_SIZE_MAX_MM)
-        )
+        self.setValue(min(max(self.value(), self._minimum), self._maximum))
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)
@@ -475,6 +482,7 @@ class MainWindow(QMainWindow):
         self.hide_on_close = hide_on_close
         self.specs = _load_specs()
         assert CUSTOM_SPEC_LABEL not in self.specs
+        assert CUSTOM_PIXEL_SPEC_LABEL not in self.specs
         self._original_source_image: Image.Image | None = None
         self._original_backdrop_is_white: bool = False
         self._cut_lines_user_overridden: bool = False
@@ -498,6 +506,11 @@ class MainWindow(QMainWindow):
         self._custom_width_error = ""
         self._custom_height_error = ""
         self._custom_size_error = ""
+        self._custom_width_px: int | None = None
+        self._custom_height_px: int | None = None
+        self._custom_pixel_width_error = ""
+        self._custom_pixel_height_error = ""
+        self._custom_pixel_size_error = ""
         self._layout_error = ""
         self._background_note = ""
         self._crop_revision = 0
@@ -635,40 +648,27 @@ class MainWindow(QMainWindow):
         self.spec_combo = QComboBox()
         self.spec_combo.addItems(self.specs)
         self.spec_combo.addItem(CUSTOM_SPEC_LABEL)
+        self.spec_combo.addItem(CUSTOM_PIXEL_SPEC_LABEL)
         self.spec_combo.setAccessibleName("证件照规格")
         parameter_rows.addWidget(self.spec_combo)
         parameter_rows.addSpacing(4)
 
-        self.custom_size_row = QWidget()
-        self.custom_size_row.setAccessibleName("自定义证件照尺寸")
-        custom_size_layout = QVBoxLayout(self.custom_size_row)
-        custom_size_layout.setContentsMargins(0, 0, 0, 0)
-        custom_size_layout.setSpacing(3)
-
-        custom_width_row = QHBoxLayout()
-        custom_width_row.setContentsMargins(0, 0, 0, 0)
-        custom_width_row.setSpacing(8)
-        custom_width_row.addWidget(self._field_label("宽"))
-        self.custom_width_spin = CustomSizeSpinBox("自定义宽度")
-        custom_width_row.addWidget(self.custom_width_spin, 1)
-        custom_width_row.addWidget(self._field_label("mm"))
-        custom_size_layout.addLayout(custom_width_row)
-
-        self.custom_size_separator = QLabel("×")
-        self.custom_size_separator.setAccessibleName("宽高分隔符")
-        self.custom_size_separator.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        custom_size_layout.addWidget(self.custom_size_separator)
-
-        custom_height_row = QHBoxLayout()
-        custom_height_row.setContentsMargins(0, 0, 0, 0)
-        custom_height_row.setSpacing(8)
-        custom_height_row.addWidget(self._field_label("高"))
-        self.custom_height_spin = CustomSizeSpinBox("自定义高度")
-        custom_height_row.addWidget(self.custom_height_spin, 1)
-        custom_height_row.addWidget(self._field_label("mm"))
-        custom_size_layout.addLayout(custom_height_row)
-        self.custom_size_row.setVisible(False)
+        (
+            self.custom_size_row,
+            self.custom_width_spin,
+            self.custom_height_spin,
+        ) = self._custom_size_fields(
+            "自定义证件照尺寸", "自定义宽度", "自定义高度", "mm"
+        )
         parameter_rows.addWidget(self.custom_size_row)
+        (
+            self.custom_pixel_row,
+            self.custom_pixel_width_spin,
+            self.custom_pixel_height_spin,
+        ) = self._custom_size_fields(
+            "自定义证件照像素", "自定义像素宽度", "自定义像素高度", "px"
+        )
+        parameter_rows.addWidget(self.custom_pixel_row)
         parameter_rows.addSpacing(4)
 
         parameter_rows.addWidget(self._field_label("底色"))
@@ -1006,6 +1006,42 @@ class MainWindow(QMainWindow):
         label.setObjectName("fieldLabel")
         return label
 
+    def _custom_size_fields(
+        self,
+        accessible_name: str,
+        width_name: str,
+        height_name: str,
+        unit: str,
+    ) -> tuple[QWidget, CustomSizeSpinBox, CustomSizeSpinBox]:
+        """Build a hidden width × height entry block in ``unit``."""
+        row = QWidget()
+        row.setAccessibleName(accessible_name)
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(3)
+
+        spinboxes = []
+        for index, (label, name) in enumerate(
+            (("宽", width_name), ("高", height_name))
+        ):
+            if index:
+                separator = QLabel("×")
+                separator.setAccessibleName("宽高分隔符")
+                separator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                row_layout.addWidget(separator)
+            field_row = QHBoxLayout()
+            field_row.setContentsMargins(0, 0, 0, 0)
+            field_row.setSpacing(8)
+            field_row.addWidget(self._field_label(label))
+            spinbox = CustomSizeSpinBox(name, unit)
+            field_row.addWidget(spinbox, 1)
+            field_row.addWidget(self._field_label(unit))
+            row_layout.addLayout(field_row)
+            spinboxes.append(spinbox)
+
+        row.setVisible(False)
+        return row, spinboxes[0], spinboxes[1]
+
     def _reset_gap(self) -> None:
         """Restore photo spacing alone; valueChanged refreshes the layout."""
         self.gap_spin.reset_to_default()
@@ -1069,6 +1105,12 @@ class MainWindow(QMainWindow):
         )
         self.custom_height_spin.editingFinished.connect(
             self._on_custom_height_committed
+        )
+        self.custom_pixel_width_spin.editingFinished.connect(
+            self._on_custom_pixel_width_committed
+        )
+        self.custom_pixel_height_spin.editingFinished.connect(
+            self._on_custom_pixel_height_committed
         )
         self.gap_spin.valueChanged.connect(self._refresh_layout)
         self.margin_spin.valueChanged.connect(self._refresh_layout)
@@ -1290,6 +1332,8 @@ class MainWindow(QMainWindow):
 
     def _export_basename(self) -> str:
         size = self._spec_size_mm()
+        if self._is_custom_pixel_spec() and size is not None:
+            return f"{self._custom_width_px}x{self._custom_height_px}px"
         if self._is_custom_spec() and size is not None:
             width_mm, height_mm = size
             return f"{width_mm:g}x{height_mm:g}mm"
@@ -1398,7 +1442,7 @@ class MainWindow(QMainWindow):
             radio.setEnabled(enabled)
 
         if custom:
-            tooltip = "自定义尺寸请直接调整宽高"
+            tooltip = f"{self.spec_combo.currentText()}请直接调整宽高"
             self.crop_orientation_control.setToolTip(tooltip)
             self.portrait_crop_radio.setToolTip(tooltip)
             self.landscape_crop_radio.setToolTip(tooltip)
@@ -1476,8 +1520,9 @@ class MainWindow(QMainWindow):
         self._refresh_crop(layout_resample=layout_resample)
 
     def _on_spec_changed(self) -> None:
-        custom = self._is_custom_spec()
-        self.custom_size_row.setVisible(custom)
+        spec = self.spec_combo.currentText()
+        self.custom_size_row.setVisible(spec == CUSTOM_SPEC_LABEL)
+        self.custom_pixel_row.setVisible(spec == CUSTOM_PIXEL_SPEC_LABEL)
         self._refresh_crop_orientation_controls()
         self._refresh_warning_banner()
         if self.source_image is not None:
@@ -1505,6 +1550,24 @@ class MainWindow(QMainWindow):
             dimension_label="高度",
         )
 
+    def _on_custom_pixel_width_committed(self) -> None:
+        self._commit_custom_dimension(
+            self.custom_pixel_width_spin,
+            value_attribute="_custom_width_px",
+            error_attribute="_custom_pixel_width_error",
+            dimension_label="宽度",
+            unit="px",
+        )
+
+    def _on_custom_pixel_height_committed(self) -> None:
+        self._commit_custom_dimension(
+            self.custom_pixel_height_spin,
+            value_attribute="_custom_height_px",
+            error_attribute="_custom_pixel_height_error",
+            dimension_label="高度",
+            unit="px",
+        )
+
     def _commit_custom_dimension(
         self,
         spinbox: QDoubleSpinBox,
@@ -1512,24 +1575,28 @@ class MainWindow(QMainWindow):
         value_attribute: str,
         error_attribute: str,
         dimension_label: str,
+        unit: str = "mm",
     ) -> None:
         value = spinbox.value()
+        minimum, maximum = CUSTOM_SIZE_LIMITS[unit]
         error = ""
         committed_value: float | None
         if value == 0.0:
             committed_value = None
-        elif CUSTOM_SIZE_MIN_MM <= value <= CUSTOM_SIZE_MAX_MM:
-            committed_value = value
+        elif minimum <= value <= maximum:
+            committed_value = value if unit == "mm" else round(value)
         else:
             committed_value = None
             error = (
-                f"{dimension_label}需在 {CUSTOM_SIZE_MIN_MM:g} - "
-                f"{CUSTOM_SIZE_MAX_MM:g} mm 之间"
+                f"{dimension_label}需在 {minimum:g} - {maximum:g} {unit} 之间"
             )
 
         setattr(self, error_attribute, error)
         self._custom_size_error = (
             self._custom_width_error or self._custom_height_error
+        )
+        self._custom_pixel_size_error = (
+            self._custom_pixel_width_error or self._custom_pixel_height_error
         )
         self._set_spinbox_invalid(spinbox, bool(error))
         self._refresh_warning_banner()
@@ -1732,10 +1799,27 @@ class MainWindow(QMainWindow):
             self._request_matting()
 
     def _is_custom_spec(self) -> bool:
-        return self.spec_combo.currentText() == CUSTOM_SPEC_LABEL
+        return self.spec_combo.currentText() in (
+            CUSTOM_SPEC_LABEL,
+            CUSTOM_PIXEL_SPEC_LABEL,
+        )
+
+    def _is_custom_pixel_spec(self) -> bool:
+        return self.spec_combo.currentText() == CUSTOM_PIXEL_SPEC_LABEL
 
     def _spec_size_mm(self) -> tuple[float, float] | None:
-        """Return committed millimetres, or None when custom is incomplete."""
+        """Return committed millimetres, or None when custom is incomplete.
+
+        Pixel sizes become millimetres at the 300 DPI output resolution, which
+        the rest of the pipeline turns back into exactly the pixels entered.
+        """
+        if self._is_custom_pixel_spec():
+            if self._custom_width_px is None or self._custom_height_px is None:
+                return None
+            return (
+                px_to_mm(self._custom_width_px),
+                px_to_mm(self._custom_height_px),
+            )
         if self._is_custom_spec():
             if self._custom_width_mm is None or self._custom_height_mm is None:
                 return None
@@ -1822,7 +1906,12 @@ class MainWindow(QMainWindow):
 
     def _refresh_warning_banner(self) -> None:
         """Render the highest-priority message: size > layout > background."""
-        size_error = self._custom_size_error if self._is_custom_spec() else ""
+        if self._is_custom_pixel_spec():
+            size_error = self._custom_pixel_size_error
+        elif self._is_custom_spec():
+            size_error = self._custom_size_error
+        else:
+            size_error = ""
         message = size_error or self._layout_error or self._background_note
         severity = "error" if size_error or self._layout_error else ""
         self.warning_label.setText(message)

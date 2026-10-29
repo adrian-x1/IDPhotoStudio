@@ -12,6 +12,10 @@ CUT_LINE_WIDTH_MM = 0.3
 PAPER_4R_MM = (102.0, 152.0)
 CUSTOM_SIZE_MIN_MM = 10.0
 CUSTOM_SIZE_MAX_MM = 152.0
+# The same physical bounds at the 300 DPI output resolution, for sizes the user
+# enters in pixels.
+CUSTOM_SIZE_MIN_PX = mm_to_px(CUSTOM_SIZE_MIN_MM)
+CUSTOM_SIZE_MAX_PX = mm_to_px(CUSTOM_SIZE_MAX_MM)
 
 
 class LayoutTooLargeError(ValueError):
