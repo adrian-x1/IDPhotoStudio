@@ -1563,7 +1563,12 @@ class MainWindow(QMainWindow):
         outcome = print_sheet(self.sheet_image, self.sheet_layout, self)
         if outcome is PrintOutcome.NO_PRINTER:
             self.status_label.setText("没有可用打印机")
-            QMessageBox.information(self, "没有找到打印机", no_printer_message())
+            message = QMessageBox(self)
+            message.setIcon(QMessageBox.Icon.Information)
+            message.setText("没有找到打印机")
+            message.setInformativeText(no_printer_message())
+            message.setWindowTitle("没有找到打印机")
+            message.exec()
         elif outcome is PrintOutcome.PRINTED:
             self.status_label.setText("已发送到打印机")
 

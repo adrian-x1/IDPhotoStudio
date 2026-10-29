@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QLabel,
     QMenu,
+    QMessageBox,
     QPushButton,
     QRadioButton,
     QStyle,
@@ -2919,6 +2920,7 @@ class MainWindowTests(unittest.TestCase):
             ),
         }
         for platform, message in messages.items():
+            previous_dialogs = self.window.findChildren(QMessageBox)
             with (
                 self.subTest(platform=platform),
                 patch("ui.printing.sys.platform", platform),
@@ -2926,24 +2928,34 @@ class MainWindowTests(unittest.TestCase):
                     "ui.main_window.print_sheet",
                     return_value=PrintOutcome.NO_PRINTER,
                 ),
-                patch("ui.main_window.QMessageBox.information") as information,
+                patch("ui.main_window.QMessageBox.setWindowTitle") as set_window_title,
+                patch("ui.main_window.QMessageBox.exec") as dialog_exec,
             ):
                 QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
                 self.assertEqual(self.window.status_label.text(), "没有可用打印机")
-                information.assert_called_once_with(
-                    self.window, "没有找到打印机", message
-                )
+                dialogs = self.window.findChildren(QMessageBox)
+                self.assertEqual(len(dialogs), len(previous_dialogs) + 1)
+                dialog = dialogs[-1]
+                self.assertEqual(dialog.icon(), QMessageBox.Icon.Information)
+                self.assertEqual(dialog.text(), "没有找到打印机")
+                self.assertEqual(dialog.informativeText(), message)
+                # Qt ignores QMessageBox window titles on macOS, including
+                # offscreen; check the title requested for Windows instead.
+                set_window_title.assert_called_once_with("没有找到打印机")
+                dialog_exec.assert_called_once_with()
 
         previous_status = self.window.status_label.text()
+        previous_dialogs = self.window.findChildren(QMessageBox)
         with (
             patch(
                 "ui.main_window.print_sheet",
                 return_value=PrintOutcome.CANCELLED,
             ),
-            patch("ui.main_window.QMessageBox.information") as information,
+            patch("ui.main_window.QMessageBox.exec") as dialog_exec,
         ):
             QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
-        information.assert_not_called()
+        dialog_exec.assert_not_called()
+        self.assertEqual(self.window.findChildren(QMessageBox), previous_dialogs)
         self.assertEqual(self.window.status_label.text(), previous_status)
 
         with (
@@ -2951,10 +2963,11 @@ class MainWindowTests(unittest.TestCase):
                 "ui.main_window.print_sheet",
                 return_value=PrintOutcome.PRINTED,
             ),
-            patch("ui.main_window.QMessageBox.information") as information,
+            patch("ui.main_window.QMessageBox.exec") as dialog_exec,
         ):
             QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
-        information.assert_not_called()
+        dialog_exec.assert_not_called()
+        self.assertEqual(self.window.findChildren(QMessageBox), previous_dialogs)
         self.assertEqual(self.window.status_label.text(), "已发送到打印机")
 
     def test_darkroom_workspace_uses_fixed_parameters_and_weighted_previews(self) -> None:
