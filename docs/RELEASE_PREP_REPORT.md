@@ -4,6 +4,9 @@
 `1.1.0` 仅用于本轮构建参数；CHANGELOG 保持「未发布」，发布和最终版本由维护者决定。
 未 push、打 tag、合并 main 或改动已有 tag。
 
+以下基线和打包数据来自首轮整理；后续审查修正只跑 offscreen 全量及 cocoa 打印测试，
+不使用 Computer Use，也不重新打包。最新结果见第 8 节。
+
 ## 1. 基线与最终测试
 
 环境为 Python **3.13.15**。`scripts/fetch_models.py` 的三个模型 SHA-256 全部通过；
@@ -59,12 +62,20 @@ offscreen 唯一跳过项是专门针对 Cocoa 的标题栏顶边对齐测试；
 ## 2. 无打印机提示
 
 保留 `print_sheet` 的提前返回，不创建 QPrinter 或打开系统打印对话框。
-MainWindow 保持「没有可用打印机」状态栏，并显示标题为「没有找到打印机」的消息框。
+MainWindow 保持「没有可用打印机」状态栏，并创建 Information 图标的 QMessageBox，
+以 `setText("没有找到打印机")` 设置主标题，`setInformativeText()` 设置操作说明，
+另设置同名窗口标题并调用 `exec()`。macOS 忽略窗口标题，因此必须用主文本显示标题。
 `ui/printing.py` 的 `no_printer_message()` 按 `sys.platform` 生成指定文案：
-macOS 提示添加打印机与导出 PDF，Windows 另提示检查 Print Spooler。
+macOS 提示从系统设置添加打印机与导出 PDF；Windows 提示在设置里搜索「打印机和扫描仪」
+并添加打印机，兼容 Windows 10 和 11，另提示检查 Print Spooler。两平台均给出完整的
+「导出 › 6 寸相纸 › 导出 PDF」路径，句子以句号结尾。
 
-打印相关 **6 项测试在 offscreen 和 cocoa 各通过一次**：使用 QTest 点击按钮，patch 消息框，
-覆盖两种系统文案、成功与取消结果，并确认无打印机时不会构造 QPrinter 或执行打印对话框。
+首轮打印相关 **6 项测试在 offscreen 和 cocoa 各通过一次**。审查修正后的测试继续使用
+QTest 点击打印按钮，patch `exec()` 防止阻塞，检查实际消息框的主标题、说明和图标，
+验证窗口标题设置请求及 `exec()` 每次只调用一次。Qt 在 macOS 上忽略窗口标题，
+所以不把 `windowTitle()` 必须非空作为跨平台断言。文案测试 patch `ui.printing.sys.platform`，
+检查关键短语，不复制整段说明；成功与取消均不创建或执行消息框。
+无打印机时仍验证不会构造 QPrinter 或执行打印对话框。
 
 ## 3. 整理检查
 
@@ -81,7 +92,9 @@ macOS 提示添加打印机与导出 PDF，Windows 另提示检查 Print Spooler
 ## 4. 文档
 
 按 `git log main..ui-polish` 的九个提交和正文补齐 CHANGELOG 的界面层次、液态玻璃、
-撤销重做、快捷键、macOS 菜单栏、禁用图标与标题栏对齐，并记录本轮打印提示及按钮宽度修复。
+撤销重做、快捷键、macOS 菜单栏、禁用清除和旋转图标的反馈，并记录本轮打印提示及按钮宽度修复。
+对照 `git show v1.0.0:ui/main_window.py` 及 `8343fdf` 确认，标题栏错位在本轮未发布提交中
+引入并修复，已从用户变更记录删除；撤销和重做是本版新增按钮，不计入图标修复条目。
 README 新增撤销说明及双平台快捷键表，没有新增未实测的性能或质量数据。
 
 `docs/images/screenshot-main.png` 仍是旧界面，未替换。
@@ -170,3 +183,27 @@ Windows：
 原始日志和检查证据保存在忽略目录 `out/release-prep/`；构建产物保存在 `dist/`，均不提交。
 `CLAUDE.md` 仍未跟踪且内容不变；`PLAN.md`、`docs/CODEX_PROGRESS.md` 的 SHA-256 与开工时一致。
 main、origin/main、ui-polish 及所有既有 tag 均未移动。
+
+## 8. 审查修正与本轮验证
+
+三项问题各自提交：无打印机弹窗改用可见主标题、Windows 说明改为设置搜索路径、
+用户变更记录移除未发布期间引入又修复的错位条目，并只将清除和旋转图标列为修复。
+本轮没有使用 Computer Use，没有运行 cocoa 全量测试，也没有重新打包。
+第 5 节的产物和打包数据仍来自首轮，不包含本次审查修改。
+
+| 验证 | 总数 | 通过 | 跳过 | 失败 |
+| --- | ---: | ---: | ---: | ---: |
+| 弹窗修正后 offscreen 打印测试 | 8 | 8 | 0 | 0 |
+| 文案修正后 offscreen 打印测试 | 8 | 8 | 0 | 0 |
+| 最终 offscreen 全量 | 319 | 318 | 1 | 0 |
+| 最终 cocoa 打印测试 | 8 | 8 | 0 | 0 |
+
+最终验证命令：
+
+```sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -u scripts/run_tests.py
+QT_QPA_PLATFORM=cocoa .venv/bin/python -m unittest tests.test_printing tests.test_main_window -k print
+```
+
+日志保存在 `out/release-prep/review-final-offscreen.log` 和
+`out/release-prep/review-print-cocoa.log`。offscreen 唯一跳过项仍为 Cocoa 专属标题栏对齐测试。
