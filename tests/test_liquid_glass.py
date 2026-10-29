@@ -9,9 +9,12 @@ from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QRadioBut
 
 from ui.liquid_glass import (
     LANDING_SQUASH,
+    LIFT_DURATION_MS,
+    LIGHT_ANGLE_DEG,
     SLIDE_DURATION_MS,
     TRAVEL_STRETCH,
     LiquidGlassSegmentedControl,
+    _rim_intensity,
     _travel_stretch,
 )
 
@@ -59,6 +62,36 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
         self.settle()
         self.assertEqual(self.control.thumb_position, 2.0)
         self.assertAlmostEqual(self.control.coverage(self.buttons[2]), 1.0)
+
+    def test_thumb_is_flat_at_rest_and_glass_only_while_interacting(self) -> None:
+        self.assertEqual(self.control.glassiness, 0.0)
+
+        self.buttons[2].click()
+        QTest.qWait(SLIDE_DURATION_MS // 2)
+        self.assertGreater(self.control.glassiness, 0.5)
+        self.settle()
+        self.assertEqual(self.control.glassiness, 0.0)
+
+        center = self.buttons[2].rect().center()
+        QTest.mousePress(self.buttons[2], Qt.MouseButton.LeftButton, pos=center)
+        QTest.qWait(LIFT_DURATION_MS + 80)
+        self.assertAlmostEqual(self.control.glassiness, 1.0)
+        QTest.mouseRelease(self.buttons[2], Qt.MouseButton.LeftButton, pos=center)
+        QTest.qWait(LIFT_DURATION_MS + 80)
+        self.assertAlmostEqual(self.control.glassiness, 0.0)
+
+    def test_rim_light_peaks_on_edges_facing_toward_and_away_from_light(
+        self,
+    ) -> None:
+        toward = _rim_intensity(LIGHT_ANGLE_DEG)
+        away = _rim_intensity(LIGHT_ANGLE_DEG + 180)
+        across = _rim_intensity(LIGHT_ANGLE_DEG + 90)
+        top_edge = _rim_intensity(90)
+
+        self.assertAlmostEqual(toward, 1.0)
+        self.assertAlmostEqual(away, 1.0)
+        self.assertAlmostEqual(across, 0.0)
+        self.assertLess(top_edge, 0.5)
 
     def drag(self, start_button, end_x: int) -> None:
         start = start_button.rect().center()

@@ -283,8 +283,9 @@ class SegmentRadioButton(QRadioButton):
     RADIUS = 6.0
     PADDING_PX = 8
     MIN_HEIGHT_PX = 30
-    # How much a label swells under the glass, as if seen through a lens.
-    LENS_MAGNIFICATION = 0.07
+    # How much a label swells under clear glass, as if seen through a lens.
+    # The flat pill at rest does not magnify.
+    LENS_MAGNIFICATION = 0.12
 
     def __init__(self, text: str) -> None:
         super().__init__(text)
@@ -385,7 +386,7 @@ class SegmentRadioButton(QRadioButton):
         painter.setFont(font)
         painter.setPen(text_color)
         center = QRectF(self.rect()).center()
-        scale = 1.0 + self.LENS_MAGNIFICATION * coverage
+        scale = 1.0 + self.LENS_MAGNIFICATION * coverage * glass.glassiness
         painter.translate(center)
         painter.scale(scale, scale)
         painter.translate(-center)

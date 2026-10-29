@@ -1,4 +1,15 @@
-"""Liquid-glass selection thumb for segmented controls."""
+"""Liquid-glass selection thumb for segmented controls.
+
+The look follows how current Liquid Glass recreations build the material
+rather than the glossy gel buttons of older phones: no sheen band, a body that
+is almost clear, and light only on the rim, strongest where the edge faces the
+light.  The rim model is the one Kyant0/AndroidLiquidGlass uses for its
+highlight shader -- intensity is |dot(edge normal, light direction)| raised to
+a falloff -- with the light at 45 degrees from the top left, as in
+rdev/liquid-glass-react's 135-degree rim gradient.  As in iOS 26, the thumb
+is a plain flat pill at rest and only turns to glass while it is held, dragged
+or travelling.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +28,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QBrush,
     QColor,
-    QLinearGradient,
+    QConicalGradient,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -33,11 +44,16 @@ SLIDE_DURATION_MS = 420
 LIFT_DURATION_MS = 160
 DRAG_THRESHOLD_PX = 3.0
 # Peak horizontal stretch while the thumb travels, as a fraction of its width.
-TRAVEL_STRETCH = 0.28
+TRAVEL_STRETCH = 0.18
 # Brief narrowing as it lands, the drop settling back into shape.
-LANDING_SQUASH = 0.06
+LANDING_SQUASH = 0.05
 LIFT_GROWTH_PX = 2.0
 THUMB_INSET_PX = 2.0
+# Screen angle the light comes from: 135 degrees is the top left.
+LIGHT_ANGLE_DEG = 135.0
+# Higher values pull the rim light into the two corners facing toward and
+# away from the light, leaving the long edges dim.
+RIM_FALLOFF = 2.2
 
 
 def _travel_stretch(progress: float) -> float:
@@ -54,58 +70,70 @@ def _capsule(rect: QRectF) -> QPainterPath:
     return path
 
 
-def paint_glass_capsule(painter: QPainter, rect: QRectF, lift: float) -> None:
-    """Paint a clear capsule lit like a drop of glass.
+def _rim_intensity(normal_angle_deg: float) -> float:
+    """Light caught by an edge whose outward normal points at this angle."""
+    facing = math.cos(math.radians(normal_angle_deg - LIGHT_ANGLE_DEG))
+    return abs(facing) ** RIM_FALLOFF
 
-    Qt cannot refract what lies behind a widget, so the material is carried by
-    light alone: a soft shadow lifts it, a bright rim catches light along the
-    top edge, a darker inner edge gives it thickness, light gathers again along
-    the bottom edge as it would passing through a lens, and a thin sheen sits
-    just under the top.  ``lift`` (0-1) brightens all of it while held.
+
+def _paint_rim(painter: QPainter, rect: QRectF, peak_alpha: float) -> None:
+    """Stroke the capsule outline lit by edge direction.
+
+    The rounded ends take their light from a conical gradient centred on each
+    end circle, where the angle from the centre is exactly the edge normal;
+    the straight top and bottom edges face straight up and down, so each gets
+    a single value.
+    """
+    radius = rect.height() / 2
+    left_center = QPointF(rect.left() + radius, rect.center().y())
+    right_center = QPointF(rect.right() - radius, rect.center().y())
+
+    def lit(alpha_scale: float) -> QColor:
+        return QColor(255, 255, 255, round(peak_alpha * alpha_scale))
+
+    for center, start, span in ((left_center, 90, 180), (right_center, -90, 180)):
+        ring = QConicalGradient(center, 0.0)
+        for step in range(0, 361, 15):
+            ring.setColorAt(step / 360.0, lit(_rim_intensity(step)))
+        painter.setPen(QPen(QBrush(ring), 1.1))
+        arc = QRectF(center.x() - radius, rect.top(), 2 * radius, 2 * radius)
+        painter.drawArc(arc, start * 16, span * 16)
+
+    for y, normal in ((rect.top(), 90.0), (rect.bottom(), 270.0)):
+        painter.setPen(QPen(lit(_rim_intensity(normal)), 1.1))
+        painter.drawLine(QPointF(left_center.x(), y), QPointF(right_center.x(), y))
+
+
+def paint_glass_capsule(painter: QPainter, rect: QRectF, glass: float) -> None:
+    """Paint the selection thumb, from flat pill (0) to clear glass (1).
+
+    Qt cannot refract what lies behind a widget, so the glass is carried by
+    the rim: a hairline that defines the edge, light gathered just inside it
+    the way a lens concentrates it at its rim, and a directional highlight on
+    the outline.  The body itself thins out as the glass appears.
     """
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setPen(Qt.PenStyle.NoPen)
 
-    for spread, alpha in ((2.4, 30), (1.2, 50)):
-        shadow = rect.adjusted(-spread, -spread * 0.3 + 1.0, spread, spread + 1.0)
-        painter.fillPath(_capsule(shadow), QColor(0, 0, 0, alpha))
+    # Lifted glass casts a wide, faint shadow; the flat pill barely any.
+    for spread, alpha in ((3.0, 10), (1.5, 18)):
+        shadow = rect.adjusted(-spread, -spread * 0.5 + 1.5, spread, spread + 1.5)
+        painter.fillPath(_capsule(shadow), QColor(0, 0, 0, round(alpha * glass)))
 
     path = _capsule(rect)
-    body = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-    body.setColorAt(0.0, QColor(255, 255, 255, round(54 + 22 * lift)))
-    body.setColorAt(0.55, QColor(255, 255, 255, round(12 + 10 * lift)))
-    body.setColorAt(1.0, QColor(255, 255, 255, round(40 + 14 * lift)))
-    painter.fillPath(path, body)
-    # The faintest warm tint keeps the glass in the app's amber family
-    # without turning it into a brown pill.
-    painter.fillPath(path, QColor(232, 176, 75, 14))
+    painter.fillPath(path, QColor(255, 255, 255, round(30 - 18 * glass)))
 
     painter.setClipPath(path)
-    sheen_rect = QRectF(
-        rect.left() + rect.width() * 0.12,
-        rect.top() + 1.5,
-        rect.width() * 0.76,
-        rect.height() * 0.42,
-    )
-    sheen = QLinearGradient(sheen_rect.topLeft(), sheen_rect.bottomLeft())
-    sheen.setColorAt(0.0, QColor(255, 255, 255, round(70 + 40 * lift)))
-    sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
-    painter.fillPath(_capsule(sheen_rect), sheen)
-
-    edge = QPen(QColor(0, 0, 0, 46), 1.6)
-    painter.setPen(edge)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawPath(_capsule(rect.adjusted(1.6, 1.6, -1.6, -1.6)))
+    for width, alpha in ((5.0, 8), (2.4, 14)):
+        painter.setPen(QPen(QColor(255, 255, 255, round(alpha * glass)), width))
+        painter.drawPath(path)
     painter.setClipping(False)
 
-    rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-    rim.setColorAt(0.0, QColor(255, 255, 255, round(190 + 50 * lift)))
-    rim.setColorAt(0.4, QColor(255, 255, 255, 40))
-    rim.setColorAt(0.75, QColor(255, 255, 255, 40))
-    rim.setColorAt(1.0, QColor(255, 255, 255, round(120 + 40 * lift)))
-    painter.setPen(QPen(QBrush(rim), 1.0))
-    painter.drawPath(_capsule(rect.adjusted(0.5, 0.5, -0.5, -0.5)))
+    painter.setPen(QPen(QColor(255, 255, 255, round(22 + 26 * glass)), 0.8))
+    painter.drawPath(_capsule(rect.adjusted(0.4, 0.4, -0.4, -0.4)))
+    _paint_rim(painter, rect.adjusted(0.6, 0.6, -0.6, -0.6), 40 + 190 * glass)
     painter.restore()
 
 
@@ -126,6 +154,7 @@ class LiquidGlassSegmentedControl(QFrame):
         self._position = 0.0
         self._stretch = 0.0
         self._lift = 0.0
+        self._travel_glass = 0.0
         self._press_x: float | None = None
         self._dragging = False
         self._slide_from = 0.0
@@ -158,6 +187,11 @@ class LiquidGlassSegmentedControl(QFrame):
         """Fractional segment index under the thumb's centre."""
         return self._position
 
+    @property
+    def glassiness(self) -> float:
+        """0 for the flat pill at rest, 1 for clear glass while interacting."""
+        return max(self._lift, self._travel_glass)
+
     def thumb_rect(self) -> QRectF:
         if not self._buttons:
             return QRectF()
@@ -176,7 +210,7 @@ class LiquidGlassSegmentedControl(QFrame):
         )
         width *= 1.0 + self._stretch
         height = track.height() * (1.0 - max(self._stretch, 0.0) * 0.3)
-        growth = LIFT_GROWTH_PX * self._lift
+        growth = LIFT_GROWTH_PX * self.glassiness
         width += 2 * growth
         height += 2 * growth * 0.5
         # Held against the track ends, so a stretching thumb pulls away from
@@ -205,21 +239,16 @@ class LiquidGlassSegmentedControl(QFrame):
         if not self.isEnabled():
             painter.setOpacity(0.45)
 
+        # A flat track: an inner groove shadow is the skeuomorphic cue that
+        # dated the first version.
         track = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         track_path = _capsule(track)
-        painter.fillPath(track_path, QColor(COLORS["preview_background"]))
-        painter.save()
-        painter.setClipPath(track_path)
-        groove = QLinearGradient(track.topLeft(), track.bottomLeft())
-        groove.setColorAt(0.0, QColor(0, 0, 0, 90))
-        groove.setColorAt(0.35, QColor(0, 0, 0, 0))
-        painter.fillRect(track, groove)
-        painter.restore()
+        painter.fillPath(track_path, QColor(COLORS["control"]))
         painter.setPen(QPen(QColor(COLORS["border"]), 1.0))
         painter.drawPath(track_path)
 
         if self._buttons and self._checked_index() >= 0:
-            paint_glass_capsule(painter, self.thumb_rect(), self._lift)
+            paint_glass_capsule(painter, self.thumb_rect(), self.glassiness)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched not in self._buttons or not self.isEnabled():
@@ -295,6 +324,7 @@ class LiquidGlassSegmentedControl(QFrame):
         if not self.isVisible() or abs(self._position - index) < 1e-6:
             self._position = float(index)
             self._stretch = 0.0
+            self._travel_glass = 0.0
             self._repaint_all()
             return
         self._slide_from = self._position
@@ -310,14 +340,16 @@ class LiquidGlassSegmentedControl(QFrame):
         self._position = (
             self._slide_from + (self._slide_target - self._slide_from) * travelled
         )
-        self._stretch = _travel_stretch(
-            self._slide.currentTime() / max(self._slide.duration(), 1)
-        )
+        elapsed = self._slide.currentTime() / max(self._slide.duration(), 1)
+        self._stretch = _travel_stretch(elapsed)
+        # The pill turns to glass on the way and settles back to flat.
+        self._travel_glass = math.sin(math.pi * min(elapsed, 1.0))
         self._repaint_all()
 
     def _on_slide_finished(self) -> None:
         self._position = float(self._slide_target)
         self._stretch = 0.0
+        self._travel_glass = 0.0
         self._repaint_all()
 
     def _animate_lift(self, target: float) -> None:
