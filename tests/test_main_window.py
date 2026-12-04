@@ -19,7 +19,7 @@ FONT_SENSITIVE = unittest.skipIf(
 )
 
 from PIL import Image
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt, QUrl
 from PySide6.QtGui import (
     QAccessible,
     QDragEnterEvent,
@@ -65,7 +65,7 @@ from core.units import px_to_mm
 from ui.main_window import (
     APP_NAME,
     SegmentRadioButton,
-    APP_TITLE_HTML,
+    StudioEmblem,
     CUSTOM_SIZE_ENTRY_MAX,
     DEFAULT_SPACING_MM,
     CUSTOM_PIXEL_SPEC_LABEL,
@@ -2446,19 +2446,27 @@ class MainWindowTests(unittest.TestCase):
             "output_actions_separator",
         ):
             self.assertFalse(hasattr(self.window, removed_name))
-        title = header.findChild(QLabel, "appTitle")
-        self.assertIsNotNone(title)
-        self.assertIs(type(title), QLabel)
-        self.assertEqual(title.text(), APP_TITLE_HTML)
-        self.assertEqual(title.accessibleName(), APP_NAME)
-        self.assertEqual(title.textFormat(), Qt.TextFormat.RichText)
-        # The wordmark reads as plain text once the weight markup is stripped.
-        self.assertEqual(
-            re.sub(r"<[^>]+>", "", title.text()),
-            APP_NAME,
-        )
-        self.assertEqual(self.window.windowTitle(), APP_NAME)
+        emblem = header.findChild(StudioEmblem, "appEmblem")
+        self.assertIsNotNone(emblem)
+        self.assertIs(emblem, self.window.app_emblem)
+        self.assertEqual(emblem.size(), QSize(StudioEmblem.WIDGET_SIZE, StudioEmblem.WIDGET_SIZE))
+        self.assertEqual(emblem.accessibleName(), APP_NAME)
+        self.assertEqual(emblem.toolTip(), APP_NAME)
+        self.assertIsNone(header.findChild(QLabel, "appTitle"))
         self.assertIsNone(header.findChild(QLabel, "appSubtitle"))
+        self.assertEqual(self.window.windowTitle(), APP_NAME)
+        rendered_emblem = emblem.grab().toImage()
+        self.assertFalse(rendered_emblem.isNull())
+        self.assertGreater(
+            len(
+                {
+                    rendered_emblem.pixelColor(x, y).rgba()
+                    for x in range(0, rendered_emblem.width(), 4)
+                    for y in range(0, rendered_emblem.height(), 4)
+                }
+            ),
+            4,
+        )
 
         header_widgets = [
             header.layout().itemAt(index).widget()
@@ -2468,7 +2476,7 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(
             header_widgets,
             [
-                title,
+                emblem,
                 self.window.undo_button,
                 self.window.redo_button,
                 self.window.history_separator,

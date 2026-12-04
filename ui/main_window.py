@@ -31,11 +31,13 @@ from PySide6.QtGui import (
     QFontMetrics,
     QImage,
     QKeySequence,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPaintEvent,
     QPen,
     QPixmap,
+    QRadialGradient,
     QResizeEvent,
     QShowEvent,
     QUndoStack,
@@ -123,12 +125,6 @@ if TYPE_CHECKING:
 
 ORIGINAL_BACKGROUND = "保持原底"
 APP_NAME = "ID Photo Studio"
-# Restrained monochrome wordmark: "ID Photo" carries weight while "Studio"
-# steps back to muted text, replacing the loud rainbow title.
-APP_TITLE_HTML = (
-    f'ID Photo<span style="font-weight:400; color:{COLORS["muted_text"]};">'
-    ' Studio</span>'
-)
 CUSTOM_SPEC_LABEL = "自定义尺寸"
 CUSTOM_PIXEL_SPEC_LABEL = "自定义像素"
 CUSTOM_SIZE_LIMITS = {
@@ -514,6 +510,190 @@ class ImagePreview(QLabel):
             self._rendered_pixmap,
             QRectF(self._rendered_pixmap.rect()),
         )
+
+
+class StudioEmblem(QWidget):
+    """Compact obsidian-and-gold 2x2 ID-photo grid mark for the top-left header."""
+
+    WIDGET_SIZE = 32
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._hovered = False
+        self.setObjectName("appEmblem")
+        self.setAccessibleName(APP_NAME)
+        self.setToolTip(APP_NAME)
+        self.setFixedSize(self.WIDGET_SIZE, self.WIDGET_SIZE)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def enterEvent(self, event: QEvent) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        body_rect = QRectF(1.0, 1.0, 30.0, 30.0)
+        radius = 8.5
+
+        # Soft grounded shadow directly below the squircle body.
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 125))
+        painter.drawRoundedRect(
+            body_rect.translated(0.0, 0.9).adjusted(0.6, 0.2, -0.6, 0.0),
+            radius,
+            radius,
+        )
+
+        # Obsidian-titanium sculpted glass base.
+        body_path = QPainterPath()
+        body_path.addRoundedRect(body_rect, radius, radius)
+
+        body_grad = QLinearGradient(body_rect.topLeft(), body_rect.bottomRight())
+        body_grad.setColorAt(0.0, QColor("#2A2F3E" if self._hovered else "#252936"))
+        body_grad.setColorAt(0.52, QColor("#1A1D27" if self._hovered else "#171A23"))
+        body_grad.setColorAt(1.0, QColor("#11131B"))
+        painter.fillPath(body_path, body_grad)
+
+        # Subtle warm-gold ambient glow radiating behind the hero tile.
+        painter.save()
+        painter.setClipPath(body_path)
+        glow_center = QPointF(body_rect.left() + 9.5, body_rect.top() + 9.5)
+        glow = QRadialGradient(glow_center, 17.5)
+        glow.setColorAt(0.0, QColor(246, 206, 118, 56 if self._hovered else 38))
+        glow.setColorAt(0.55, QColor(232, 184, 86, 18 if self._hovered else 10))
+        glow.setColorAt(1.0, QColor(232, 184, 86, 0))
+        painter.fillRect(body_rect, glow)
+
+        # Faint top sheen across the upper bezel to suggest curved glass.
+        sheen = QLinearGradient(
+            body_rect.left(),
+            body_rect.top(),
+            body_rect.left(),
+            body_rect.top() + 11.0,
+        )
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 24 if self._hovered else 16))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.fillRect(
+            QRectF(body_rect.left(), body_rect.top(), body_rect.width(), 11.0),
+            sheen,
+        )
+        painter.restore()
+
+        # Inner recessed dark hairline + outer directional metallic specular rim.
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(0, 0, 0, 120), 0.75))
+        painter.drawRoundedRect(
+            body_rect.adjusted(1.0, 1.0, -1.0, -1.0),
+            radius - 1.0,
+            radius - 1.0,
+        )
+        rim_grad = QLinearGradient(body_rect.topLeft(), body_rect.bottomRight())
+        rim_grad.setColorAt(0.0, QColor(255, 255, 255, 130 if self._hovered else 92))
+        rim_grad.setColorAt(0.42, QColor(255, 255, 255, 32 if self._hovered else 22))
+        rim_grad.setColorAt(1.0, QColor(232, 184, 86, 108 if self._hovered else 68))
+        painter.setPen(QPen(rim_grad, 1.0))
+        painter.drawRoundedRect(
+            body_rect.adjusted(0.5, 0.5, -0.5, -0.5),
+            radius - 0.5,
+            radius - 0.5,
+        )
+
+        # 2x2 ID-photo portrait tiles (portrait proportion 6.8 x 8.4).
+        tile_w = 6.8
+        tile_h = 8.4
+        gap_x = 2.4
+        gap_y = 2.2
+        start_x = body_rect.center().x() - (tile_w * 2.0 + gap_x) / 2.0
+        start_y = body_rect.center().y() - (tile_h * 2.0 + gap_y) / 2.0
+        tile_radius = 2.0
+
+        tile_specs = (
+            # Top-left hero tile: brushed champagne gold.
+            (
+                0,
+                0,
+                (
+                    (0.0, QColor("#FEE6A5")),
+                    (0.52, QColor("#E8B856")),
+                    (1.0, QColor("#C18621")),
+                ),
+                QColor(255, 252, 232, 175),
+            ),
+            # Top-right tile: smoked frosted titanium glass.
+            (
+                1,
+                0,
+                (
+                    (0.0, QColor(145, 152, 168, 220)),
+                    (1.0, QColor(90, 96, 112, 205)),
+                ),
+                QColor(255, 255, 255, 68),
+            ),
+            # Bottom-left tile: smoked frosted titanium glass.
+            (
+                0,
+                1,
+                (
+                    (0.0, QColor(145, 152, 168, 220)),
+                    (1.0, QColor(90, 96, 112, 205)),
+                ),
+                QColor(255, 255, 255, 68),
+            ),
+            # Bottom-right tile: brushed alabaster silver-ivory.
+            (
+                1,
+                1,
+                (
+                    (0.0, QColor("#EEF2F9")),
+                    (0.55, QColor("#C4CCD9")),
+                    (1.0, QColor("#949DB0")),
+                ),
+                QColor(255, 255, 255, 155),
+            ),
+        )
+
+        for col, row, stops, catchlight in tile_specs:
+            tile_rect = QRectF(
+                start_x + col * (tile_w + gap_x),
+                start_y + row * (tile_h + gap_y),
+                tile_w,
+                tile_h,
+            )
+            # Micro contact shadow underneath each inlaid tile.
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 105))
+            painter.drawRoundedRect(
+                tile_rect.translated(0.0, 0.55),
+                tile_radius,
+                tile_radius,
+            )
+
+            tile_path = QPainterPath()
+            tile_path.addRoundedRect(tile_rect, tile_radius, tile_radius)
+            grad = QLinearGradient(tile_rect.topLeft(), tile_rect.bottomLeft())
+            for pos, color in stops:
+                grad.setColorAt(pos, color)
+            painter.fillPath(tile_path, grad)
+
+            # Crisp top specular edge catchlight clipped inside the tile.
+            painter.save()
+            painter.setClipPath(tile_path)
+            painter.setPen(QPen(catchlight, 0.75))
+            painter.drawLine(
+                QPointF(tile_rect.left() + 0.8, tile_rect.top() + 0.4),
+                QPointF(tile_rect.right() - 0.8, tile_rect.top() + 0.4),
+            )
+            painter.restore()
 
 
 class GoldCountLabel(QLabel):
@@ -1233,11 +1413,8 @@ class MainWindow(QMainWindow):
         header_layout.setContentsMargins(16, 0, 16, 0)
         header_layout.setSpacing(8)
 
-        app_title = QLabel(APP_TITLE_HTML)
-        app_title.setObjectName("appTitle")
-        app_title.setTextFormat(Qt.TextFormat.RichText)
-        app_title.setAccessibleName(APP_NAME)
-        header_layout.addWidget(app_title, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.app_emblem = StudioEmblem()
+        header_layout.addWidget(self.app_emblem, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addStretch(1)
 
         self.undo_button = self._history_button("undo", "撤销")

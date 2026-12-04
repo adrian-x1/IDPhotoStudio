@@ -214,14 +214,6 @@ QFrame#toolbarDivider {{
     border: 0;
 }}
 
-QLabel#appTitle {{
-    color: {COLORS["text"]};
-    font-size: 15px;
-    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
-    font-weight: 600;
-    letter-spacing: 0.2px;
-}}
-
 QLabel#dialogTitle {{
     color: {COLORS["text"]};
     font-size: 17px;

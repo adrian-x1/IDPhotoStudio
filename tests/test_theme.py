@@ -266,15 +266,13 @@ class ThemeTests(unittest.TestCase):
             theme.APP_STYLESHEET,
         )
 
-    def test_header_title_uses_monochrome_studio_wordmark(self) -> None:
+    def test_header_has_no_legacy_wordmark_rules(self) -> None:
         theme = self.load_theme()
 
         self.assertFalse(hasattr(theme, "APP_TITLE_GRADIENT"))
-        title_rule = theme.APP_STYLESHEET.split("QLabel#appTitle {", 1)[1]
-        title_rule = title_rule.split("}", 1)[0]
-        self.assertIn(f'color: {theme.COLORS["text"]}', title_rule)
-        self.assertIn("font-size: 15px", title_rule)
+        self.assertNotIn("QLabel#appTitle", theme.APP_STYLESHEET)
         self.assertNotIn("QLabel#appSubtitle", theme.APP_STYLESHEET)
+        self.assertEqual(theme.COLORS["gold"], "#E8B856")
 
 
 if __name__ == "__main__":
