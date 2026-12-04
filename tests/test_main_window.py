@@ -26,6 +26,7 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDropEvent,
     QKeySequence,
+    QMouseEvent,
 )
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -62,10 +63,11 @@ from core.layout import (
 )
 from core.metrics import POSE_WARNING_THRESHOLD_DEGREES
 from core.units import px_to_mm
+from ui.macos_titlebar import HEADER_HEIGHT, MACOS_TRAFFIC_LIGHT_INSET
 from ui.main_window import (
     APP_NAME,
+    HeaderBar,
     SegmentRadioButton,
-    StudioEmblem,
     CUSTOM_SIZE_ENTRY_MAX,
     DEFAULT_SPACING_MM,
     CUSTOM_PIXEL_SPEC_LABEL,
@@ -2437,36 +2439,21 @@ class MainWindowTests(unittest.TestCase):
     def test_header_contains_restructured_export_menu_actions(self) -> None:
         header = getattr(self.window, "header_panel", None)
         self.assertIsNotNone(header)
-        self.assertEqual(header.height(), 48)
+        self.assertIsInstance(header, HeaderBar)
+        self.assertEqual(header.height(), HEADER_HEIGHT)
         self.assertEqual(header.layout().spacing(), 8)
         self.assertFalse(hasattr(self.window, "header_separator"))
+        self.assertFalse(hasattr(self.window, "app_emblem"))
         for removed_name in (
             "output_actions_container",
             "output_actions_layout",
             "output_actions_separator",
         ):
             self.assertFalse(hasattr(self.window, removed_name))
-        emblem = header.findChild(StudioEmblem, "appEmblem")
-        self.assertIsNotNone(emblem)
-        self.assertIs(emblem, self.window.app_emblem)
-        self.assertEqual(emblem.size(), QSize(StudioEmblem.WIDGET_SIZE, StudioEmblem.WIDGET_SIZE))
-        self.assertEqual(emblem.accessibleName(), APP_NAME)
-        self.assertEqual(emblem.toolTip(), APP_NAME)
         self.assertIsNone(header.findChild(QLabel, "appTitle"))
         self.assertIsNone(header.findChild(QLabel, "appSubtitle"))
+        self.assertIsNone(header.findChild(QFrame, "appEmblem"))
         self.assertEqual(self.window.windowTitle(), APP_NAME)
-        rendered_emblem = emblem.grab().toImage()
-        self.assertFalse(rendered_emblem.isNull())
-        self.assertGreater(
-            len(
-                {
-                    rendered_emblem.pixelColor(x, y).rgba()
-                    for x in range(0, rendered_emblem.width(), 4)
-                    for y in range(0, rendered_emblem.height(), 4)
-                }
-            ),
-            4,
-        )
 
         header_widgets = [
             header.layout().itemAt(index).widget()
@@ -2476,7 +2463,6 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(
             header_widgets,
             [
-                emblem,
                 self.window.undo_button,
                 self.window.redo_button,
                 self.window.history_separator,
@@ -2605,6 +2591,91 @@ class MainWindowTests(unittest.TestCase):
         ]
 
         self.assertEqual(top_edges, [top_edges[0]] * len(buttons))
+
+    def test_cocoa_unified_titlebar_fuses_traffic_lights_into_header(
+        self,
+    ) -> None:
+        if QApplication.platformName() != "cocoa":
+            self.skipTest("macOS Cocoa unified titlebar regression")
+
+        self.assertTrue(self.window._unified_macos_titlebar)
+        self.assertTrue(self.window._macos_titlebar_applied)
+        self.assertEqual(self.window.app_shell.pos(), QPoint(0, 0))
+        self.assertEqual(
+            self.window.header_panel.mapTo(self.window, QPoint(0, 0)),
+            QPoint(0, 0),
+        )
+        self.assertEqual(self.window.header_panel.height(), HEADER_HEIGHT)
+        self.assertEqual(
+            self.window.header_panel.layout().contentsMargins().left(),
+            MACOS_TRAFFIC_LIGHT_INSET,
+        )
+        # Right-hand controls share the exact y=26.0 horizontal centerline
+        # with the native macOS unified traffic lights (19px top + 14px dot).
+        for button in (
+            self.window.undo_button,
+            self.window.redo_button,
+            self.window.import_button,
+            self.window.export_button,
+            self.window.print_button,
+        ):
+            center_y = (
+                button.mapTo(self.window.header_panel, QPoint()).y()
+                + button.height() / 2.0
+            )
+            self.assertEqual(center_y, 26.0)
+
+        # Hide + re-show (macOS red close button flow) preserves fused header.
+        self.window.hide()
+        self.app.processEvents()
+        self.window.show()
+        self.app.processEvents()
+        self.assertEqual(self.window.app_shell.pos(), QPoint(0, 0))
+
+    def test_header_bar_drag_and_double_click_in_unified_mode(self) -> None:
+        bar = HeaderBar(unified_titlebar=True)
+        bar.resize(400, HEADER_HEIGHT)
+        bar.show()
+        self.app.processEvents()
+        try:
+            with (
+                patch.object(bar.windowHandle(), "startSystemMove") as start_move,
+                patch("ui.main_window.perform_macos_titlebar_double_click") as dbl_click,
+            ):
+                press = QMouseEvent(
+                    QEvent.Type.MouseButtonPress,
+                    QPointF(120.0, 20.0),
+                    QPointF(120.0, 20.0),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                bar.mousePressEvent(press)
+                start_move.assert_not_called()
+
+                move = QMouseEvent(
+                    QEvent.Type.MouseMove,
+                    QPointF(132.0, 24.0),
+                    QPointF(132.0, 24.0),
+                    Qt.MouseButton.NoButton,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                bar.mouseMoveEvent(move)
+                start_move.assert_called_once_with()
+
+                dbl = QMouseEvent(
+                    QEvent.Type.MouseButtonDblClick,
+                    QPointF(120.0, 20.0),
+                    QPointF(120.0, 20.0),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                bar.mouseDoubleClickEvent(dbl)
+                dbl_click.assert_called_once_with(bar)
+        finally:
+            bar.close()
 
     def test_header_icons_share_the_centre_line_of_the_labelled_buttons(
         self,
