@@ -1,3 +1,4 @@
+from ctypes import c_double, c_float, c_long, c_ulong, c_void_p
 import os
 import re
 from dataclasses import replace
@@ -26,7 +27,6 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDropEvent,
     QKeySequence,
-    QMouseEvent,
 )
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -63,10 +63,15 @@ from core.layout import (
 )
 from core.metrics import POSE_WARNING_THRESHOLD_DEGREES
 from core.units import px_to_mm
-from ui.macos_titlebar import HEADER_HEIGHT, MACOS_TRAFFIC_LIGHT_INSET
+from ui.macos_titlebar import (
+    HEADER_HEIGHT,
+    MACOS_TRAFFIC_LIGHT_INSET,
+    _msg,
+    _NSPoint,
+    _ns_window,
+)
 from ui.main_window import (
     APP_NAME,
-    HeaderBar,
     SegmentRadioButton,
     CUSTOM_SIZE_ENTRY_MAX,
     DEFAULT_SPACING_MM,
@@ -2438,8 +2443,7 @@ class MainWindowTests(unittest.TestCase):
 
     def test_header_contains_restructured_export_menu_actions(self) -> None:
         header = getattr(self.window, "header_panel", None)
-        self.assertIsNotNone(header)
-        self.assertIsInstance(header, HeaderBar)
+        self.assertIsInstance(header, QFrame)
         self.assertEqual(header.height(), HEADER_HEIGHT)
         self.assertEqual(header.layout().spacing(), 8)
         self.assertFalse(hasattr(self.window, "header_separator"))
@@ -2632,169 +2636,81 @@ class MainWindowTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(self.window.app_shell.pos(), QPoint(0, 0))
 
-    def test_header_bar_drag_and_double_click_in_unified_mode(self) -> None:
-        bar = HeaderBar(unified_titlebar=True)
-        bar.resize(400, HEADER_HEIGHT)
-        bar.move(100, 100)
-        bar.show()
-        self.app.processEvents()
-        try:
-            def _event(
-                kind: QEvent.Type,
-                gx: float,
-                gy: float,
-                button: Qt.MouseButton,
-                buttons: Qt.MouseButton,
-            ) -> QMouseEvent:
-                return QMouseEvent(
-                    kind,
-                    QPointF(gx - bar.x(), gy - bar.y()),
-                    QPointF(gx, gy),
-                    button,
-                    buttons,
-                    Qt.KeyboardModifier.NoModifier,
-                )
+    def test_cocoa_titlebar_hands_original_press_to_appkit(self) -> None:
+        if QApplication.platformName() != "cocoa":
+            self.skipTest("macOS Cocoa titlebar input regression")
 
-            with (
-                patch.object(
-                    bar.windowHandle(), "startSystemMove", return_value=True
-                ) as start_move,
-                patch("ui.main_window.macos_can_start_system_move", return_value=True),
-                patch(
-                    "ui.main_window.macos_is_left_mouse_button_down",
-                    return_value=False,
-                ),
-                patch("ui.main_window.perform_macos_titlebar_double_click") as dbl_click,
+        lib, ns_window = _ns_window(self.window)
+        event_class = lib.objc_getClass(b"NSEvent")
+        window_number = _msg(lib, ns_window, "windowNumber", c_long)
+        content_view = _msg(lib, ns_window, "contentView")
+        header_point = QPoint(200, HEADER_HEIGHT // 2)
+        mouse_down, mouse_up, mouse_dragged = 1, 2, 6  # NSEventType values
+        control_flag = 1 << 18
+
+        def send_mouse_event(
+            kind: int, point: QPoint, clicks: int = 1, modifiers: int = 0
+        ) -> int:
+            location = _msg(
+                lib, content_view, "convertPoint:toView:",
+                _NSPoint, (_NSPoint, c_void_p), _NSPoint(point.x(), point.y()), None,
+            )
+            event = _msg(
+                lib, event_class,
+                "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:"
+                "context:eventNumber:clickCount:pressure:",
+                c_void_p,
+                (c_ulong, _NSPoint, c_ulong, c_double, c_long,
+                 c_void_p, c_long, c_long, c_float),
+                kind, location, modifiers, time.monotonic(), window_number,
+                None, 1, clicks, 1.0,
+            )
+            _msg(lib, ns_window, "sendEvent:", None, (c_void_p,), event)
+            return event
+
+        drag_events = []
+
+        def observe_native_drag(lib, obj, selector, *args):
+            if selector == "performWindowDragWithEvent:":
+                drag_events.append(args[-1])
+                return None
+            return _msg(lib, obj, selector, *args)
+
+        origin = self.window.pos()
+        with (
+            patch("ui.macos_titlebar._msg", side_effect=observe_native_drag),
+            patch(
+                "ui.macos_titlebar.perform_macos_titlebar_double_click",
+                return_value=True,
+            ) as double_click,
+        ):
+            # AppKit starts tracking on the press and can return before moving.
+            press = send_mouse_event(mouse_down, header_point)
+            self.assertEqual(drag_events, [press])
+            send_mouse_event(mouse_dragged, header_point + QPoint(40, 18))
+            send_mouse_event(mouse_up, header_point + QPoint(40, 18))
+            self.app.processEvents()
+            self.assertEqual(drag_events, [press])
+            self.assertEqual(self.window.pos(), origin)
+
+            send_mouse_event(mouse_down, header_point, clicks=2)
+            double_click.assert_called_once_with(self.window)
+
+            button = self.window.import_button
+            button_point = button.mapTo(self.window, button.rect().center())
+            for point, modifiers in (
+                (button_point, 0),
+                (QPoint(45, 26), 0),
+                (QPoint(200, HEADER_HEIGHT), 0),
+                (header_point, control_flag),
             ):
-                press = _event(
-                    QEvent.Type.MouseButtonPress,
-                    220.0,
-                    120.0,
-                    Qt.MouseButton.LeftButton,
-                    Qt.MouseButton.LeftButton,
+                send_mouse_event(mouse_down, point, modifiers=modifiers)
+                # Release outside the button so the test doesn't open a file dialog.
+                send_mouse_event(
+                    mouse_up, QPoint(200, HEADER_HEIGHT + 10), modifiers=modifiers
                 )
-                press.ignore()
-                bar.mousePressEvent(press)
-                # Accepting the press secures implicit mouse grab across drags.
-                self.assertTrue(press.isAccepted())
-                start_move.assert_not_called()
-
-                move = _event(
-                    QEvent.Type.MouseMove,
-                    232.0,
-                    124.0,
-                    Qt.MouseButton.NoButton,
-                    Qt.MouseButton.LeftButton,
-                )
-                bar.mouseMoveEvent(move)
-                start_move.assert_called_once_with()
-
-                dbl = _event(
-                    QEvent.Type.MouseButtonDblClick,
-                    220.0,
-                    120.0,
-                    Qt.MouseButton.LeftButton,
-                    Qt.MouseButton.LeftButton,
-                )
-                bar.mouseDoubleClickEvent(dbl)
-                dbl_click.assert_called_once_with(bar)
-
-            # Force Touch / long-press case A: NSApp.currentEvent is Pressure or
-            # AppKitDefined, so native drag is skipped and manual move runs immediately.
-            origin = bar.pos()
-            with (
-                patch.object(
-                    bar.windowHandle(), "startSystemMove", return_value=True
-                ) as start_move,
-                patch("ui.main_window.macos_can_start_system_move", return_value=False),
-            ):
-                bar.mousePressEvent(
-                    _event(
-                        QEvent.Type.MouseButtonPress,
-                        200.0,
-                        120.0,
-                        Qt.MouseButton.LeftButton,
-                        Qt.MouseButton.LeftButton,
-                    )
-                )
-                bar.mouseMoveEvent(
-                    _event(
-                        QEvent.Type.MouseMove,
-                        230.0,
-                        145.0,
-                        Qt.MouseButton.NoButton,
-                        Qt.MouseButton.LeftButton,
-                    )
-                )
-                start_move.assert_not_called()
-                self.assertEqual(bar.pos(), origin + QPoint(30, 25))
-                bar.mouseMoveEvent(
-                    _event(
-                        QEvent.Type.MouseMove,
-                        250.0,
-                        160.0,
-                        Qt.MouseButton.NoButton,
-                        Qt.MouseButton.LeftButton,
-                    )
-                )
-                self.assertEqual(bar.pos(), origin + QPoint(50, 40))
-                bar.mouseReleaseEvent(
-                    _event(
-                        QEvent.Type.MouseButtonRelease,
-                        250.0,
-                        160.0,
-                        Qt.MouseButton.LeftButton,
-                        Qt.MouseButton.NoButton,
-                    )
-                )
-
-            # Long-press case B: AppKit performWindowDragWithEvent: returns
-            # immediately without moving while the left button is still held.
-            origin2 = bar.pos()
-            with (
-                patch.object(
-                    bar.windowHandle(), "startSystemMove", return_value=True
-                ) as start_move,
-                patch("ui.main_window.macos_can_start_system_move", return_value=True),
-                patch(
-                    "ui.main_window.macos_is_left_mouse_button_down",
-                    return_value=True,
-                ),
-            ):
-                bar.mousePressEvent(
-                    _event(
-                        QEvent.Type.MouseButtonPress,
-                        300.0,
-                        120.0,
-                        Qt.MouseButton.LeftButton,
-                        Qt.MouseButton.LeftButton,
-                    )
-                )
-                bar.mouseMoveEvent(
-                    _event(
-                        QEvent.Type.MouseMove,
-                        315.0,
-                        130.0,
-                        Qt.MouseButton.NoButton,
-                        Qt.MouseButton.LeftButton,
-                    )
-                )
-                start_move.assert_called_once_with()
-                self.assertEqual(bar.pos(), origin2 + QPoint(15, 10))
-                bar.mouseMoveEvent(
-                    _event(
-                        QEvent.Type.MouseMove,
-                        340.0,
-                        155.0,
-                        Qt.MouseButton.NoButton,
-                        Qt.MouseButton.LeftButton,
-                    )
-                )
-                # Manual move continues without retrying startSystemMove.
-                start_move.assert_called_once_with()
-                self.assertEqual(bar.pos(), origin2 + QPoint(40, 35))
-        finally:
-            bar.close()
+                self.app.processEvents()
+                self.assertEqual(drag_events, [press])
 
     def test_header_icons_share_the_centre_line_of_the_labelled_buttons(
         self,

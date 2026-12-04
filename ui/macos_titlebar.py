@@ -5,21 +5,19 @@ header bar via Qt's ExpandedClientAreaHint + AppKit's unified NSToolbar style,
 so the close / minimize / zoom buttons sit concentrically inside our darkroom
 header without an extra system title bar above it.
 
-All Objective-C calls are guarded by platform checks and ``respondsToSelector:``
-and return only scalars / pointers (no struct-return ABI calls), making this
-safe across macOS arm64, x86_64, Windows, Linux, and Qt's offscreen platform.
+The bridge only runs with Qt's Cocoa platform plugin.
 """
 
 from __future__ import annotations
 
 import ctypes
-from ctypes import c_bool, c_char_p, c_long, c_ulong, c_void_p
+from ctypes import c_bool, c_char_p, c_double, c_long, c_ulong, c_void_p
 import sys
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 # Matches macOS Unified Toolbar concentric traffic-light vertical rhythm:
 # 19px top inset + 14px button diameter + 19px bottom = 52px (center y = 26px).
@@ -31,10 +29,14 @@ _NS_WINDOW_TITLE_HIDDEN = 1
 _NS_TITLEBAR_SEPARATOR_STYLE_NONE = 1
 _NS_WINDOW_TOOLBAR_STYLE_UNIFIED = 3
 _NS_EVENT_TYPE_LEFT_MOUSE_DOWN = 1
-_NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED = 6
+_NS_EVENT_MODIFIER_FLAG_CONTROL = 1 << 18
 _TOOLBAR_IDENTIFIER = b"IDPhotoStudioUnifiedHeader"
 
 _OBJC_LIB: ctypes.CDLL | None = None
+
+
+class _NSPoint(ctypes.Structure):
+    _fields_ = [("x", c_double), ("y", c_double)]
 
 
 def is_macos_cocoa() -> bool:
@@ -243,47 +245,53 @@ def apply_macos_unified_titlebar(window: QWidget) -> bool:
     return True
 
 
-def macos_can_start_system_move() -> bool:
-    """Return False on Cocoa if NSApp.currentEvent cannot start a native drag.
-
-    Qt delivers mouse events asynchronously via QWindowSystemInterface, and a
-    Force Touch long-press emits NSEventTypePressure / AppKitDefined events
-    while holding still.  Calling QWindow.startSystemMove() when currentEvent
-    is not LeftMouseDown or LeftMouseDragged fails or aborts in AppKit.
-    """
-    if not is_macos_cocoa():
-        return True
+def handle_macos_titlebar_mouse_down(event: int, header: QWidget) -> bool:
+    """Give AppKit the original press when it lands in the empty Qt header."""
+    if not event or not is_macos_cocoa():
+        return False
     lib = _objc()
-    if lib is None:
+    if lib is None or (
+        _msg(lib, event, "type", c_ulong) != _NS_EVENT_TYPE_LEFT_MOUSE_DOWN
+    ):
         return False
-    ns_app_cls = lib.objc_getClass(b"NSApplication")
-    if not ns_app_cls:
+    if _msg(lib, event, "modifierFlags", c_ulong) & _NS_EVENT_MODIFIER_FLAG_CONTROL:
         return False
-    ns_app = _msg(lib, ns_app_cls, "sharedApplication")
-    if not ns_app:
+
+    window = header.window()
+    if (
+        window.isFullScreen()
+        or QApplication.activeModalWidget() is not None
+        or QApplication.activePopupWidget() is not None
+    ):
         return False
-    event = _msg(lib, ns_app, "currentEvent")
-    if not event:
+    ns_window = _msg(lib, event, "window")
+    if not ns_window:
         return False
-    event_type = int(_msg(lib, event, "type", c_ulong))
-    return event_type in (
-        _NS_EVENT_TYPE_LEFT_MOUSE_DOWN,
-        _NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED,
+
+    content_view = _msg(lib, ns_window, "contentView")
+    location = _msg(lib, event, "locationInWindow", _NSPoint)
+    point = _msg(
+        lib,
+        content_view,
+        "convertPoint:fromView:",
+        _NSPoint,
+        (_NSPoint, c_void_p),
+        location,
+        None,
     )
+    pos = QPointF(point.x, point.y)
+    if (
+        window.childAt(pos) is not header
+        or header.mapFrom(window, pos).x() < MACOS_TRAFFIC_LIGHT_INSET
+    ):
+        return False
 
-
-def macos_is_left_mouse_button_down() -> bool:
-    """Query hardware left mouse button state from WindowServer via NSEvent."""
-    if not is_macos_cocoa():
-        return False
-    lib = _objc()
-    if lib is None:
-        return False
-    ns_event_cls = lib.objc_getClass(b"NSEvent")
-    if not ns_event_cls:
-        return False
-    buttons = int(_msg(lib, ns_event_cls, "pressedMouseButtons", c_ulong))
-    return bool(buttons & 1)
+    if _msg(lib, event, "clickCount", c_long) == 2:
+        return perform_macos_titlebar_double_click(window)
+    # AppKit takes over tracking asynchronously, including long presses and
+    # accessibility drags. Qt must not start a second move for this press.
+    _msg(lib, ns_window, "performWindowDragWithEvent:", None, (c_void_p,), event)
+    return True
 
 
 def perform_macos_titlebar_double_click(window: QWidget) -> bool:

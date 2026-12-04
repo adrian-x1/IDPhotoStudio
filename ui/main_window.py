@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
+    QByteArray,
     QEvent,
     QMimeData,
-    QPoint,
     QPointF,
     QRectF,
     QSize,
@@ -32,7 +32,6 @@ from PySide6.QtGui import (
     QFontMetrics,
     QImage,
     QKeySequence,
-    QMouseEvent,
     QPainter,
     QPainterPath,
     QPaintEvent,
@@ -116,9 +115,7 @@ from ui.macos_titlebar import (
     MACOS_TRAFFIC_LIGHT_INSET,
     apply_macos_unified_titlebar,
     disable_safe_area_margins,
-    macos_can_start_system_move,
-    macos_is_left_mouse_button_down,
-    perform_macos_titlebar_double_click,
+    handle_macos_titlebar_mouse_down,
     prepare_macos_unified_titlebar,
 )
 from ui.matting_worker import MattingWorker
@@ -520,107 +517,6 @@ class ImagePreview(QLabel):
             self._rendered_pixmap,
             QRectF(self._rendered_pixmap.rect()),
         )
-
-
-class HeaderBar(QFrame):
-    """Top workspace bar that doubles as the draggable macOS unified titlebar."""
-
-    DRAG_THRESHOLD_PX = 3.0
-
-    def __init__(
-        self,
-        *,
-        unified_titlebar: bool = False,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._unified_titlebar = unified_titlebar
-        self._drag_origin: QPointF | None = None
-        self._window_origin: QPoint | None = None
-        self._system_move_attempted = False
-
-    def _reset_drag(self) -> None:
-        self._drag_origin = None
-        self._window_origin = None
-        self._system_move_attempted = False
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if (
-            self._unified_titlebar
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            self._drag_origin = event.globalPosition()
-            self._window_origin = self.window().pos()
-            self._system_move_attempted = False
-            # Accepting the press gives HeaderBar the implicit mouse grab so
-            # holding and dragging past the 52px header edge never drops events.
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if not self._unified_titlebar:
-            super().mouseMoveEvent(event)
-            return
-        if not (event.buttons() & Qt.MouseButton.LeftButton):
-            self._reset_drag()
-            super().mouseMoveEvent(event)
-            return
-        if self._drag_origin is None or self._window_origin is None:
-            super().mouseMoveEvent(event)
-            return
-
-        delta = event.globalPosition() - self._drag_origin
-        if not self._system_move_attempted:
-            if delta.manhattanLength() < self.DRAG_THRESHOLD_PX:
-                event.accept()
-                return
-            self._system_move_attempted = True
-            handle = self.window().windowHandle()
-            if (
-                handle is not None
-                and macos_can_start_system_move()
-                and handle.startSystemMove()
-            ):
-                # On macOS, performWindowDragWithEvent: blocks until mouse-up
-                # when it succeeds, but after a Force Touch long-press it can
-                # return immediately without starting a move.  Keep manual
-                # tracking active whenever the window did not move and the
-                # physical left button is still held down.
-                if (
-                    self.window().pos() != self._window_origin
-                    or not macos_is_left_mouse_button_down()
-                ):
-                    self._reset_drag()
-                    event.accept()
-                    return
-
-        window = self.window()
-        if not window.isFullScreen():
-            window.move(self._window_origin + delta.toPoint())
-        event.accept()
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if (
-            self._unified_titlebar
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            self._reset_drag()
-            event.accept()
-            return
-        self._reset_drag()
-        super().mouseReleaseEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        if (
-            self._unified_titlebar
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            self._reset_drag()
-            perform_macos_titlebar_double_click(self.window())
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
 
 
 class GoldCountLabel(QLabel):
@@ -1336,9 +1232,7 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
 
         # -- Unified Top Bar -------------------------------------------------
-        self.header_panel = HeaderBar(
-            unified_titlebar=self._unified_macos_titlebar
-        )
+        self.header_panel = QFrame()
         self.header_panel.setObjectName("headerPanel")
         self.header_panel.setFixedHeight(HEADER_HEIGHT)
         header_layout = QHBoxLayout(self.header_panel)
@@ -3499,6 +3393,15 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if self._unified_macos_titlebar and not self._macos_titlebar_applied:
             self._macos_titlebar_applied = apply_macos_unified_titlebar(self)
+
+    def nativeEvent(self, event_type: QByteArray, message: int) -> object:
+        # Cocoa passes the original NSEvent before Qt queues mouse events.
+        if (
+            self._macos_titlebar_applied
+            and handle_macos_titlebar_mouse_down(int(message), self.header_panel)
+        ):
+            return True, 0
+        return super().nativeEvent(event_type, message)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.hide_on_close:
