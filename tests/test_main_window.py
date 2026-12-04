@@ -2452,8 +2452,12 @@ class MainWindowTests(unittest.TestCase):
         self.assertIsNone(header.findChild(QLabel, "appTitle"))
         self.assertIsNone(header.findChild(QLabel, "appSubtitle"))
         self.assertEqual(self.window.windowTitle(), APP_NAME)
-        if QApplication.platformName() != "cocoa":
+        platform = QApplication.platformName()
+        if platform != "cocoa":
             self.assertEqual(header.height(), 48)
+        if platform in {"cocoa", "windows"}:
+            self.assertIsNone(emblem)
+        else:
             self.assertIsNotNone(emblem)
             self.assertIs(emblem, self.window.app_emblem)
             self.assertEqual(

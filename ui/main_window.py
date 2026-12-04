@@ -1431,8 +1431,9 @@ class MainWindow(QMainWindow):
         else:
             self.header_panel.setFixedHeight(48)
             header_layout.setContentsMargins(16, 0, 16, 0)
-            self.app_emblem = StudioEmblem()
-            header_layout.addWidget(self.app_emblem, 0, Qt.AlignmentFlag.AlignVCenter)
+            if QApplication.platformName() != "windows":
+                self.app_emblem = StudioEmblem()
+                header_layout.addWidget(self.app_emblem, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addStretch(1)
 
         self.undo_button = self._history_button("undo", "撤销")
