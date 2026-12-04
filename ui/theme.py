@@ -1,4 +1,4 @@
-"""Darkroom visual theme for the desktop interface."""
+"""Refined neutral darkroom theme for ID Photo Studio."""
 
 from __future__ import annotations
 
@@ -10,46 +10,52 @@ from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPalette, QPixma
 from PySide6.QtWidgets import QApplication
 
 
-# Three depths: the window sits darkest, cards rise above it, and photos rest
-# on recessed stages cut back down to window depth, like prints on a light
-# table.  Card edges stay softer than control borders so the controls, not the
-# containers, catch the eye.
+# Neutral darkroom palette inspired by Linear and Lightroom:
+# - Deep neutral canvas stage (#0C0D10) keeps skin tones and ID backdrop colors
+#   unbiased.
+# - Unified chrome (#141519) separates from the canvas via 1px hairline borders
+#   instead of stacked boxes.
+# - Monochrome alabaster CTA (#ECEEF2) directs the next step without clashing
+#   with white/blue/red photo swatches; restrained cobalt (#2F6FE8 / #5A94FF)
+#   handles focus and active states.
 COLORS = {
-    "background": "#111214",
-    "surface": "#1B1D20",
-    "surface_muted": "#26292D",
-    "control": "#26292D",
-    "control_hover": "#30343A",
-    "preview_background": "#131416",
-    "stage_border": "#24272B",
-    "card_border": "#26292D",
-    "drop_zone": "#44484E",
-    "text": "#E8E6E3",
-    "muted_text": "#9A9A96",
-    "disabled_text": "#666865",
-    "border": "#34383D",
-    "border_strong": "#34383D",
-    "primary": "#E8B04B",
-    "primary_hover": "#F0C674",
-    "primary_pressed": "#CF9530",
-    "focus": "#E8B04B",
-    "on_primary": "#17181A",
-    "warning_background": "rgba(232, 176, 75, 20)",
-    "warning_border": "rgba(232, 176, 75, 72)",
-    "warning_text": "#F0C674",
+    "background": "#0C0D10",
+    "surface": "#141519",
+    "surface_elevated": "#191B21",
+    "surface_muted": "#1D2028",
+    "track": "#0E1014",
+    "thumb": "#272B35",
+    "control": "#1C1F26",
+    "control_hover": "#242832",
+    "control_pressed": "#2D323E",
+    "preview_background": "#0E1013",
+    "stage_border": "#21242C",
+    "card_border": "#21242C",
+    "drop_zone": "#343946",
+    "text": "#ECEEF2",
+    "muted_text": "#8E94A0",
+    "subtle_text": "#666C78",
+    "disabled_text": "#525663",
+    "border": "#2A2E38",
+    "border_hover": "#3B4150",
+    "border_strong": "#3B4150",
+    "primary": "#ECEEF2",
+    "primary_hover": "#FFFFFF",
+    "primary_pressed": "#D4D8E0",
+    "on_primary": "#0E1014",
+    "accent": "#2F6FE8",
+    "accent_hover": "#4380F5",
+    "on_accent": "#FFFFFF",
+    "focus": "#5A94FF",
+    "warning_background": "rgba(229, 169, 59, 18)",
+    "warning_border": "rgba(229, 169, 59, 72)",
+    "warning_text": "#F0C060",
+    "warning_accent": "#E5A93B",
     "error": "#E05252",
-    "error_text": "#F08A8A",
+    "error_text": "#F28B8B",
+    "danger_hover_bg": "rgba(224, 82, 82, 34)",
+    "danger_pressed_bg": "rgba(224, 82, 82, 54)",
 }
-
-APP_TITLE_GRADIENT = (
-    (0.00, "#FF5F7E"),
-    (0.18, "#FF7968"),
-    (0.38, "#FFAA3D"),
-    (0.55, "#FFD666"),
-    (0.70, "#64D8FF"),
-    (0.85, "#4B8CFF"),
-    (1.00, "#C36CFF"),
-)
 
 
 def _resource_root() -> Path:
@@ -75,9 +81,8 @@ CONTROL_ICON_PATHS = {
 }
 
 
-# The near-white strokes drawn at this opacity over the window and card
-# surfaces land on the disabled_text grey, so a disabled icon fades exactly as
-# far as the disabled label beside it.
+# Near-white strokes drawn at this opacity over dark surfaces land on
+# disabled_text grey, so disabled icons fade in lockstep with disabled labels.
 DISABLED_ICON_OPACITY = 0.38
 
 
@@ -143,13 +148,17 @@ APP_STYLESHEET = f"""
 QWidget {{
     color: {COLORS["text"]};
     font-size: 13px;
-    selection-color: {COLORS["on_primary"]};
-    selection-background-color: {COLORS["primary"]};
+    selection-color: {COLORS["on_accent"]};
+    selection-background-color: {COLORS["accent"]};
 }}
 
 QMainWindow,
 QWidget#appShell {{
     background: {COLORS["background"]};
+}}
+
+QDialog {{
+    background: {COLORS["surface"]};
 }}
 
 QWidget#appShell {{
@@ -160,14 +169,27 @@ QWidget#appShell[dragActive="true"] {{
     border: 1px dashed {COLORS["focus"]};
 }}
 
-QWidget#headerPanel {{
-    background: transparent;
+QFrame#headerPanel {{
+    background: {COLORS["surface"]};
+    border: 0;
+    border-bottom: 1px solid {COLORS["card_border"]};
 }}
 
-QFrame[card="true"] {{
-    background: {COLORS["surface"]};
-    border: 1px solid {COLORS["card_border"]};
+QFrame#canvasWorkspace {{
+    background: {COLORS["background"]};
+    border: 0;
+}}
+
+QFrame#canvasToolbar {{
+    background: {COLORS["surface_elevated"]};
+    border: 1px solid {COLORS["border"]};
     border-radius: 12px;
+}}
+
+QFrame#inspectorPanel {{
+    background: {COLORS["surface"]};
+    border: 0;
+    border-left: 1px solid {COLORS["card_border"]};
 }}
 
 QFrame#panelDivider {{
@@ -177,105 +199,122 @@ QFrame#panelDivider {{
     border: 0;
 }}
 
-QFrame#outputSeparator {{
-    color: {COLORS["border"]};
+QFrame#toolbarDivider {{
+    min-width: 1px;
+    max-width: 1px;
+    min-height: 16px;
+    max-height: 16px;
+    background: {COLORS["border"]};
+    border: 0;
+}}
+
+QLabel#appTitle {{
+    color: {COLORS["text"]};
+    font-size: 15px;
+    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
+    font-weight: 600;
+    letter-spacing: 0.2px;
 }}
 
 QLabel#dialogTitle {{
     color: {COLORS["text"]};
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 600;
+}}
+
+QLabel#dialogSubtitle {{
+    color: {COLORS["muted_text"]};
+    font-size: 12px;
 }}
 
 QLabel#dialogNote {{
     color: {COLORS["muted_text"]};
-    background: {COLORS["surface"]};
-    border: 1px solid {COLORS["border"]};
+    background: {COLORS["surface_elevated"]};
+    border: 1px solid {COLORS["card_border"]};
     border-radius: 8px;
     padding: 9px 11px;
+    font-size: 12px;
 }}
 
 QLabel#estimateValue,
 QLabel#numericValue {{
     color: {COLORS["text"]};
+    font-weight: 500;
 }}
 
-/* Avenir Next is the macOS face; Segoe UI takes over on Windows, and the rest
-   are fallbacks so the wordmark keeps its proportions wherever it lands.  The
-   weight here covers "ID Photo"; the lighter "Studio" is set on its own span
-   in APP_TITLE_HTML. */
-QLabel#appTitle {{
-    color: {COLORS["text"]};
-    font-size: 24px;
-    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-}}
-
-QLabel#cardSubtitle,
-QLabel#statusLabel {{
-    color: {COLORS["muted_text"]};
-}}
-
-QLabel#cardTitle,
 QLabel#sectionTitle {{
     color: {COLORS["text"]};
-    font-size: 14px;
-    font-weight: 600;
-}}
-
-QLabel#cardSubtitle,
-QLabel#fieldLabel,
-QLabel#statusLabel {{
     font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
 }}
 
 QLabel#fieldLabel {{
     color: {COLORS["muted_text"]};
+    font-size: 12px;
     font-weight: 500;
 }}
 
-QLabel#countBadge {{
-    color: {COLORS["primary"]};
-    background: transparent;
-    border: 0;
-    font-weight: 600;
+QLabel#fieldMeta,
+QLabel#previewMeta,
+QLabel#canvasHint {{
+    color: {COLORS["muted_text"]};
+    font-size: 11px;
 }}
 
-QLabel#countNumber {{
-    color: {COLORS["primary"]};
-    font-size: 64px;
-    font-weight: 700;
+QLabel#canvasHint {{
+    color: {COLORS["subtle_text"]};
 }}
 
-/* Before there is a sheet the dash is a placeholder, not a result; at 64px
-   bold in the accent colour it read as a stray amber bar. */
-QLabel#countNumber[empty="true"] {{
-    color: {COLORS["disabled_text"]};
-    font-size: 40px;
-    font-weight: 300;
-}}
-
-/* A custom 10x10mm spec fits 117 photos, and three digits at 64px overflow the
-   76px counter column -- both edges of the number get clipped.  Only the fixed
-   built-in specs stay inside two digits. */
-QLabel#countNumber[wide="true"] {{
-    font-size: 40px;
-}}
-
-QLabel#countUnit {{
+QLabel#statusLabel {{
     color: {COLORS["muted_text"]};
     font-size: 12px;
 }}
 
-QLabel#paperPreview {{
-    color: {COLORS["muted_text"]};
+QLabel#statusLabel[hasWarning="true"] {{
+    color: {COLORS["warning_text"]};
+}}
+
+QLabel#countBadge {{
+    color: {COLORS["text"]};
+    background: {COLORS["surface_muted"]};
+    border: 1px solid {COLORS["border"]};
+    border-radius: 10px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#countBadge[empty="true"] {{
+    color: {COLORS["subtle_text"]};
+    background: transparent;
+    border-color: transparent;
+    font-weight: 500;
+}}
+
+QFrame#previewWell {{
+    background: {COLORS["preview_background"]};
+    border: 1px solid {COLORS["stage_border"]};
+    border-radius: 10px;
+}}
+
+QWidget#cropCanvas {{
     background: transparent;
     border: 0;
 }}
 
-QFrame#statusBar {{
+QLabel#previewCanvas,
+QLabel#paperPreview {{
+    color: {COLORS["subtle_text"]};
     background: transparent;
+    border: 0;
+    padding: 8px;
+    font-size: 12px;
+}}
+
+QFrame#statusBar {{
+    background: {COLORS["surface"]};
+    border: 0;
     border-top: 1px solid {COLORS["card_border"]};
 }}
 
@@ -283,9 +322,10 @@ QLabel#warningLabel {{
     color: {COLORS["warning_text"]};
     background: {COLORS["warning_background"]};
     border: 1px solid {COLORS["warning_border"]};
-    border-left: 3px solid {COLORS["primary"]};
+    border-left: 3px solid {COLORS["warning_accent"]};
     border-radius: 8px;
-    padding: 7px 12px;
+    padding: 8px 10px;
+    font-size: 12px;
 }}
 
 QLabel#warningLabel[severity="error"] {{
@@ -295,36 +335,25 @@ QLabel#warningLabel[severity="error"] {{
     border-left: 3px solid {COLORS["error"]};
 }}
 
-/* Recessed stages under every photo.  The crop view keeps its own contents
-   margins; the label previews get theirs from the padding here. */
-QWidget#previewCanvas,
-QFrame#sheetContent {{
-    color: {COLORS["muted_text"]};
-    background: {COLORS["preview_background"]};
-    border: 1px solid {COLORS["stage_border"]};
-    border-radius: 8px;
-}}
-
-QLabel#previewCanvas {{
-    padding: 10px;
-}}
-
 QPushButton {{
-    min-height: 34px;
-    padding: 0 14px;
+    min-height: 32px;
+    padding: 0 13px;
     color: {COLORS["text"]};
     background: {COLORS["control"]};
     border: 1px solid {COLORS["border"]};
-    border-radius: 8px;
+    border-radius: 7px;
+    font-size: 12px;
     font-weight: 500;
 }}
 
 QPushButton:hover {{
     background: {COLORS["control_hover"]};
+    border-color: {COLORS["border_hover"]};
 }}
 
 QPushButton:pressed {{
-    background: {COLORS["border"]};
+    background: {COLORS["control_pressed"]};
+    border-color: {COLORS["border_hover"]};
 }}
 
 QPushButton[variant="primary"] {{
@@ -345,54 +374,81 @@ QPushButton[variant="primary"]:pressed {{
 }}
 
 QPushButton[variant="quiet"] {{
-    min-height: 30px;
-    padding: 0 8px;
+    min-height: 28px;
+    padding: 0 9px;
     color: {COLORS["text"]};
     background: transparent;
     border-color: transparent;
+    border-radius: 7px;
+}}
+
+QPushButton[variant="quiet"][iconOnly="true"] {{
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
 }}
 
 QPushButton[variant="quiet"]:hover {{
     color: {COLORS["text"]};
-    background: {COLORS["control"]};
+    background: {COLORS["control_hover"]};
     border-color: transparent;
 }}
 
 QPushButton[variant="quiet"]:pressed {{
-    background: {COLORS["border"]};
+    background: {COLORS["control_pressed"]};
     border-color: transparent;
 }}
 
-/* Grouped segments show no frame, as in Apple's toolbars: the liquid-glass
-   selectors draw only their thumb, and the rotation pair reads as two quiet
-   icon buttons.  Borders stay transparent rather than zero so the segments'
-   geometry does not shift. */
-QWidget[segmentedControl="true"] {{
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 17px;
+QPushButton[variant="quiet"][danger="true"]:hover {{
+    color: {COLORS["error_text"]};
+    background: {COLORS["danger_hover_bg"]};
+    border-color: transparent;
 }}
 
-/* Only the metrics live here.  SegmentRadioButton paints its own background,
-   focus ring and centred label, which is what keeps QMacStyle from drawing a
-   native indicator over the selected segment in the packaged app. */
-QRadioButton[segmentItem="true"] {{
-    min-height: 30px;
+QPushButton[variant="quiet"][danger="true"]:pressed {{
+    color: {COLORS["error_text"]};
+    background: {COLORS["danger_pressed_bg"]};
+    border-color: transparent;
+}}
+
+QPushButton:disabled {{
+    color: {COLORS["disabled_text"]};
+    background: {COLORS["control"]};
+    border-color: {COLORS["card_border"]};
+}}
+
+QPushButton[variant="quiet"]:disabled {{
+    color: {COLORS["disabled_text"]};
+    background: transparent;
+    border-color: transparent;
+}}
+
+/* Segmented controls sit inside a recessed capsule track painted by
+   LiquidGlassSegmentedControl; rotation icons sit cleanly without a track. */
+QWidget[segmentedControl="true"] {{
+    background: transparent;
+    border: 0;
+    border-radius: 16px;
+}}
+
+QRadioButton[segmentItem="true"],
+QRadioButton[segment="true"] {{
+    min-height: 28px;
     padding: 0 8px;
     background: transparent;
     border: 0;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
 }}
 
 QPushButton[segmentItem="true"] {{
-    min-height: 30px;
-    padding: 0 8px;
+    min-height: 28px;
+    padding: 0 6px;
     color: {COLORS["muted_text"]};
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 15px;
-    font-size: 11px;
+    border-radius: 7px;
+    font-size: 12px;
     font-weight: 500;
     text-align: center;
 }}
@@ -404,7 +460,7 @@ QPushButton[segmentItem="true"]:hover {{
 
 QPushButton[segmentItem="true"]:pressed {{
     color: {COLORS["text"]};
-    background: rgba(232, 176, 75, 31);
+    background: {COLORS["control_pressed"]};
 }}
 
 QPushButton[segmentItem="true"]:focus {{
@@ -418,84 +474,75 @@ QPushButton[segmentItem="true"]:disabled {{
     border-color: transparent;
 }}
 
-/* Kept for the layout's even split, but unseen: without a frame a lone
-   rule between two icons reads as noise, and under the glass it would show
-   through the clear thumb as it slides past. */
 QFrame[segmentDivider="true"] {{
     min-width: 1px;
     max-width: 1px;
-    margin: 7px 0;
+    margin: 6px 0;
     color: transparent;
     background: transparent;
     border: 0;
 }}
 
-QPushButton:disabled {{
-    color: {COLORS["disabled_text"]};
-    background: {COLORS["control"]};
-    border-color: {COLORS["border"]};
-}}
-
-QPushButton[variant="quiet"]:disabled {{
-    color: {COLORS["disabled_text"]};
-    background: transparent;
-    border-color: transparent;
-}}
-
 QToolButton {{
-    min-height: 34px;
-    padding: 0 14px 0 5px;
+    min-height: 32px;
+    padding: 0 24px 0 12px;
     color: {COLORS["text"]};
     background: {COLORS["control"]};
     border: 1px solid {COLORS["border"]};
-    border-radius: 8px;
+    border-radius: 7px;
+    font-size: 12px;
     font-weight: 500;
 }}
 
 QToolButton:hover {{
     background: {COLORS["control_hover"]};
+    border-color: {COLORS["border_hover"]};
 }}
 
 QToolButton:pressed {{
-    background: {COLORS["border"]};
+    background: {COLORS["control_pressed"]};
+    border-color: {COLORS["border_hover"]};
 }}
 
 QToolButton:disabled {{
     color: {COLORS["disabled_text"]};
     background: {COLORS["control"]};
-    border-color: {COLORS["border"]};
+    border-color: {COLORS["card_border"]};
 }}
 
 QToolButton::menu-indicator {{
     image: url({_icon_url("chevron_down")});
     subcontrol-origin: padding;
     subcontrol-position: right center;
-    right: 6px;
-    width: 10px;
-    height: 6px;
+    right: 9px;
+    width: 9px;
+    height: 5px;
 }}
 
 QMenu {{
     color: {COLORS["text"]};
-    background: {COLORS["control"]};
+    background: {COLORS["surface_elevated"]};
     border: 1px solid {COLORS["border"]};
-    padding: 6px;
+    border-radius: 9px;
+    padding: 5px;
 }}
 
 QMenu::item {{
-    padding: 7px 26px 7px 12px;
+    padding: 7px 26px 7px 11px;
     border-radius: 6px;
+    font-size: 12px;
 }}
 
 QMenu::item:selected {{
-    color: {COLORS["on_primary"]};
-    background: {COLORS["primary"]};
+    color: {COLORS["on_accent"]};
+    background: {COLORS["accent"]};
 }}
 
 QMenu::item:disabled {{
-    color: {COLORS["muted_text"]};
+    color: {COLORS["subtle_text"]};
     background: transparent;
     font-size: 11px;
+    font-weight: 600;
 }}
 
 QMenu::separator {{
@@ -519,27 +566,30 @@ QPushButton[variant="quiet"]:focus {{
 }}
 
 QComboBox {{
-    min-height: 34px;
-    padding: 0 32px 0 10px;
+    min-height: 32px;
+    padding: 0 30px 0 10px;
     color: {COLORS["text"]};
     background: {COLORS["control"]};
     border: 1px solid {COLORS["border"]};
-    border-radius: 8px;
+    border-radius: 7px;
+    font-size: 13px;
 }}
 
 QComboBox:hover {{
     background: {COLORS["control_hover"]};
+    border-color: {COLORS["border_hover"]};
 }}
 
 QComboBox:disabled {{
     color: {COLORS["disabled_text"]};
     background: {COLORS["control"]};
+    border-color: {COLORS["card_border"]};
 }}
 
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 30px;
+    width: 28px;
     background: transparent;
     border: 0;
 }}
@@ -552,23 +602,31 @@ QComboBox::down-arrow {{
 
 QComboBox QAbstractItemView {{
     color: {COLORS["text"]};
-    background: {COLORS["control"]};
+    background: {COLORS["surface_elevated"]};
     border: 1px solid {COLORS["border"]};
-    selection-color: {COLORS["on_primary"]};
-    selection-background-color: {COLORS["primary"]};
+    selection-color: {COLORS["on_accent"]};
+    selection-background-color: {COLORS["accent"]};
+    padding: 4px;
 }}
 
 QDoubleSpinBox {{
-    min-height: 34px;
-    padding: 0 28px 0 10px;
+    min-height: 32px;
+    padding: 0 24px 0 10px;
     color: {COLORS["text"]};
     background: {COLORS["control"]};
     border: 1px solid {COLORS["border"]};
-    border-radius: 8px;
+    border-radius: 7px;
+    font-size: 13px;
+}}
+
+QDoubleSpinBox:hover {{
+    background: {COLORS["control_hover"]};
+    border-color: {COLORS["border_hover"]};
 }}
 
 QDoubleSpinBox:disabled {{
     color: {COLORS["disabled_text"]};
+    border-color: {COLORS["card_border"]};
 }}
 
 QDoubleSpinBox[invalid="true"] {{
@@ -576,9 +634,9 @@ QDoubleSpinBox[invalid="true"] {{
 }}
 
 /* Reset knob sits inside the gap/margin fields, left of the step arrows, so
-   those fields need room on the right that the plain spin boxes do not. */
+   those fields reserve room on the right that plain spin boxes do not. */
 QDoubleSpinBox[withResetKnob="true"] {{
-    padding-right: 60px;
+    padding-right: 52px;
 }}
 
 QToolButton[resetKnob="true"] {{
@@ -586,25 +644,21 @@ QToolButton[resetKnob="true"] {{
     padding: 0;
     background: transparent;
     border: 0;
-    border-radius: 14px;
+    border-radius: 12px;
 }}
 
 QToolButton[resetKnob="true"]:hover {{
-    background: {COLORS["control_hover"]};
+    background: {COLORS["control_pressed"]};
 }}
 
 QToolButton[resetKnob="true"]:pressed {{
-    background: {COLORS["border"]};
-}}
-
-QDoubleSpinBox:hover {{
-    background: {COLORS["control_hover"]};
+    background: {COLORS["border_hover"]};
 }}
 
 QDoubleSpinBox::up-button,
 QDoubleSpinBox::down-button {{
     subcontrol-origin: border;
-    width: 22px;
+    width: 20px;
     background: transparent;
     border: 0;
 }}
@@ -619,7 +673,7 @@ QDoubleSpinBox::down-button {{
 
 QDoubleSpinBox::up-button:hover,
 QDoubleSpinBox::down-button:hover {{
-    background: {COLORS["control_hover"]};
+    background: {COLORS["control_pressed"]};
 }}
 
 QDoubleSpinBox::up-arrow {{
@@ -634,87 +688,33 @@ QDoubleSpinBox::down-arrow {{
     height: 5px;
 }}
 
-/* The background choices ride the same liquid-glass track as the crop
-   orientation toggle.  The glass thumb marks the selection, so the segments
-   themselves stay clear; only their labels respond. */
-QRadioButton[segment="true"] {{
-    min-height: 30px;
-    padding: 0 9px;
-    spacing: 6px;
-    color: {COLORS["muted_text"]};
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 15px;
-    font-size: 11px;
-}}
-
-QRadioButton[segment="true"]:hover {{
-    color: {COLORS["text"]};
-}}
-
-QRadioButton[segment="true"]:checked {{
-    color: {COLORS["text"]};
-    background: transparent;
-    border: 1px solid transparent;
-}}
-
-QRadioButton#backgroundOriginal::indicator {{
-    width: 0;
-    height: 0;
-    image: none;
-    background: transparent;
-    border: 0;
-}}
-
-QRadioButton#backgroundWhite::indicator,
-QRadioButton#backgroundBlue::indicator,
-QRadioButton#backgroundRed::indicator {{
-    subcontrol-origin: content;
-    subcontrol-position: center;
-    width: 12px;
-    height: 12px;
-    margin: 0;
-    border-radius: 6px;
-    border: 1px solid rgba(232, 230, 227, 90);
-}}
-
-QRadioButton#backgroundWhite::indicator {{
-    background: #FFFFFF;
-}}
-
-QRadioButton#backgroundBlue::indicator {{
-    background: #438EDB;
-}}
-
-QRadioButton#backgroundRed::indicator {{
-    background: #FF0000;
-}}
-
 QCheckBox {{
-    min-height: 30px;
-    padding: 1px 4px;
-    spacing: 7px;
+    min-height: 28px;
+    padding: 1px 2px;
+    spacing: 8px;
+    color: {COLORS["text"]};
     background: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
+    font-size: 12px;
 }}
-
-/* No :hover rule on purpose.  The check box stretches across the whole panel,
-   so a hover background lit up the entire row for a control that only needs to
-   report checked or unchecked. */
 
 QCheckBox::indicator {{
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     background: {COLORS["control"]};
     border: 1px solid {COLORS["border"]};
     border-radius: 4px;
 }}
 
+QCheckBox::indicator:hover {{
+    border-color: {COLORS["border_hover"]};
+}}
+
 QCheckBox::indicator:checked {{
     image: url({_icon_url("checkmark")});
-    background: {COLORS["primary"]};
-    border-color: {COLORS["primary"]};
+    background: {COLORS["accent"]};
+    border-color: {COLORS["accent"]};
 }}
 
 QSlider::groove:horizontal {{
@@ -724,15 +724,16 @@ QSlider::groove:horizontal {{
 }}
 
 QSlider::sub-page:horizontal {{
-    background: {COLORS["primary"]};
+    background: {COLORS["accent"]};
     border-radius: 2px;
 }}
 
 QSlider::handle:horizontal {{
-    width: 16px;
+    width: 15px;
+    height: 15px;
     margin: -6px 0;
     background: {COLORS["text"]};
-    border: 1px solid {COLORS["border"]};
+    border: 1px solid {COLORS["border_hover"]};
     border-radius: 8px;
 }}
 
@@ -747,14 +748,16 @@ QSlider::handle:horizontal:disabled {{
 }}
 
 QProgressBar {{
-    min-height: 2px;
-    max-height: 2px;
+    min-height: 3px;
+    max-height: 3px;
     background: {COLORS["border"]};
     border: 0;
+    border-radius: 1px;
 }}
 
 QProgressBar::chunk {{
-    background: {COLORS["primary"]};
+    background: {COLORS["accent"]};
+    border-radius: 1px;
 }}
 
 QSplitter::handle {{
@@ -762,14 +765,16 @@ QSplitter::handle {{
 }}
 
 QSplitter::handle:hover {{
-    background: {COLORS["border"]};
+    background: {COLORS["border_hover"]};
 }}
 
 QToolTip {{
     color: {COLORS["text"]};
-    background: {COLORS["control"]};
+    background: {COLORS["surface_elevated"]};
     border: 1px solid {COLORS["border"]};
+    border-radius: 6px;
     padding: 5px 8px;
+    font-size: 12px;
 }}
 """
 
@@ -784,11 +789,11 @@ def apply_theme(application: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.Text, QColor(COLORS["text"]))
     palette.setColor(QPalette.ColorRole.Button, QColor(COLORS["control"]))
     palette.setColor(QPalette.ColorRole.ButtonText, QColor(COLORS["text"]))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(COLORS["primary"]))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(COLORS["on_primary"]))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(COLORS["control"]))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(COLORS["accent"]))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(COLORS["on_accent"]))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(COLORS["surface_elevated"]))
     palette.setColor(QPalette.ColorRole.ToolTipText, QColor(COLORS["text"]))
     if hasattr(QPalette.ColorRole, "Accent"):
-        palette.setColor(QPalette.ColorRole.Accent, QColor(COLORS["primary"]))
+        palette.setColor(QPalette.ColorRole.Accent, QColor(COLORS["accent"]))
     application.setPalette(palette)
     application.setStyleSheet(APP_STYLESHEET)

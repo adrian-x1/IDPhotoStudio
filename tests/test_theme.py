@@ -37,15 +37,18 @@ class ThemeTests(unittest.TestCase):
         theme = self.load_theme()
 
         expected = {
-            "background": "#111214",
-            "surface": "#1B1D20",
-            "control": "#26292D",
-            "control_hover": "#30343A",
-            "border": "#34383D",
-            "text": "#E8E6E3",
-            "muted_text": "#9A9A96",
-            "primary": "#E8B04B",
-            "focus": "#E8B04B",
+            "background": "#0C0D10",
+            "surface": "#141519",
+            "control": "#1C1F26",
+            "control_hover": "#242832",
+            "border": "#2A2E38",
+            "text": "#ECEEF2",
+            "muted_text": "#8E94A0",
+            "primary": "#ECEEF2",
+            "on_primary": "#0E1014",
+            "accent": "#2F6FE8",
+            "on_accent": "#FFFFFF",
+            "focus": "#5A94FF",
         }
         for name, color in expected.items():
             with self.subTest(token=name):
@@ -63,23 +66,38 @@ class ThemeTests(unittest.TestCase):
             4.5,
         )
         self.assertGreaterEqual(
-            contrast_ratio(theme.COLORS["background"], theme.COLORS["primary"]),
+            contrast_ratio(
+                theme.COLORS["on_primary"],
+                theme.COLORS["primary"],
+            ),
+            4.5,
+        )
+        self.assertGreaterEqual(
+            contrast_ratio(
+                theme.COLORS["on_accent"],
+                theme.COLORS["accent"],
+            ),
             4.5,
         )
 
-    def test_surfaces_step_from_window_to_card_to_recessed_stage(self) -> None:
+    def test_surfaces_step_from_canvas_to_unified_chrome_and_preview_well(self) -> None:
         theme = self.load_theme()
         luminance = {
             name: relative_luminance(theme.COLORS[name])
-            for name in ("background", "preview_background", "surface")
+            for name in ("background", "preview_background", "surface", "surface_elevated")
         }
 
         self.assertLess(luminance["background"], luminance["surface"])
         self.assertLess(luminance["preview_background"], luminance["surface"])
+        self.assertLess(luminance["surface"], luminance["surface_elevated"])
         stylesheet = theme.APP_STYLESHEET
-        start = stylesheet.index('QFrame[card="true"] {')
-        card_block = stylesheet[start : stylesheet.index("}", start)]
-        self.assertIn(f'border: 1px solid {theme.COLORS["card_border"]}', card_block)
+        start = stylesheet.index("QFrame#inspectorPanel {")
+        inspector_block = stylesheet[start : stylesheet.index("}", start)]
+        self.assertIn(
+            f'border-left: 1px solid {theme.COLORS["card_border"]}',
+            inspector_block,
+        )
+        self.assertNotIn('QFrame[card="true"]', stylesheet)
 
     def test_native_controls_are_fully_redrawn(self) -> None:
         theme = self.load_theme()
@@ -177,36 +195,14 @@ class ThemeTests(unittest.TestCase):
         self.assertIn(f'color: {theme.COLORS["disabled_text"]}', disabled_block)
         self.assertIn("background: transparent", disabled_block)
 
-    def test_hidden_radio_indicators_disable_the_native_drawing(self) -> None:
-        """Zero-sizing an indicator is not enough on macOS.
+    def test_background_choices_are_self_painted_segments_without_native_overrides(self) -> None:
+        """All background options are SegmentRadioButtons painted directly.
 
-        QMacStyle keeps painting its native blue check mark unless the
-        indicator is also given an explicit empty image and background, which
-        showed up as a stray blue circle in the frozen app but not in a source
-        checkout.
+        No per-option checked or indicator QSS overrides are needed because the
+        widget paints its own colour swatch and label while the liquid-glass
+        thumb marks the selection.
         """
         stylesheet = self.load_theme().APP_STYLESHEET
-
-        hidden_indicators = ("QRadioButton#backgroundOriginal::indicator",)
-        for selector in hidden_indicators:
-            with self.subTest(selector=selector):
-                start = stylesheet.index(selector)
-                block = stylesheet[start : stylesheet.index("}", start)]
-                self.assertIn("image: none", block)
-                self.assertIn("background: transparent", block)
-                self.assertIn("border: 0", block)
-
-    def test_background_choices_share_one_selected_rule(self) -> None:
-        theme = self.load_theme()
-        stylesheet = theme.APP_STYLESHEET
-        selector = 'QRadioButton[segment="true"]:checked {'
-        start = stylesheet.index(selector)
-        block = stylesheet[start : stylesheet.index("}", start)]
-
-        # The liquid-glass thumb marks the selection; a filled or outlined
-        # segment underneath would show through the clear glass.
-        self.assertIn("background: transparent", block)
-        self.assertIn("border: 1px solid transparent", block)
         for object_name in (
             "backgroundOriginal",
             "backgroundWhite",
@@ -214,7 +210,7 @@ class ThemeTests(unittest.TestCase):
             "backgroundRed",
         ):
             with self.subTest(object_name=object_name):
-                self.assertNotIn(f"QRadioButton#{object_name}:checked", stylesheet)
+                self.assertNotIn(f"QRadioButton#{object_name}", stylesheet)
 
     def test_control_icons_resolve_from_pyinstaller_bundle(self) -> None:
         theme = self.load_theme()
@@ -261,7 +257,7 @@ class ThemeTests(unittest.TestCase):
         theme = self.load_theme()
 
         self.assertEqual(theme.COLORS["error"], "#E05252")
-        self.assertEqual(theme.COLORS["error_text"], "#F08A8A")
+        self.assertEqual(theme.COLORS["error_text"], "#F28B8B")
         self.assertNotEqual(theme.COLORS["error"], "#FF0000")
         self.assertNotEqual(theme.COLORS["error_text"], "#FF0000")
         self.assertIn('QDoubleSpinBox[invalid="true"]', theme.APP_STYLESHEET)
@@ -270,20 +266,14 @@ class ThemeTests(unittest.TestCase):
             theme.APP_STYLESHEET,
         )
 
-    def test_header_title_uses_a_horizontal_rainbow_gradient(self) -> None:
+    def test_header_title_uses_monochrome_studio_wordmark(self) -> None:
         theme = self.load_theme()
 
-        self.assertEqual(len(theme.APP_TITLE_GRADIENT), 7)
-        self.assertEqual(theme.APP_TITLE_GRADIENT[0][0], 0.0)
-        self.assertEqual(theme.APP_TITLE_GRADIENT[-1][0], 1.0)
-        self.assertEqual(
-            [position for position, _color in theme.APP_TITLE_GRADIENT],
-            sorted(position for position, _color in theme.APP_TITLE_GRADIENT),
-        )
+        self.assertFalse(hasattr(theme, "APP_TITLE_GRADIENT"))
         title_rule = theme.APP_STYLESHEET.split("QLabel#appTitle {", 1)[1]
         title_rule = title_rule.split("}", 1)[0]
         self.assertIn(f'color: {theme.COLORS["text"]}', title_rule)
-        self.assertIn("font-size: 24px", title_rule)
+        self.assertIn("font-size: 15px", title_rule)
         self.assertNotIn("QLabel#appSubtitle", theme.APP_STYLESHEET)
 
 

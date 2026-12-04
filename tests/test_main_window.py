@@ -64,7 +64,6 @@ from core.metrics import POSE_WARNING_THRESHOLD_DEGREES
 from core.units import px_to_mm
 from ui.main_window import (
     APP_NAME,
-    RainbowTitleLabel,
     SegmentRadioButton,
     APP_TITLE_HTML,
     CUSTOM_SIZE_ENTRY_MAX,
@@ -79,7 +78,6 @@ from ui.main_window import (
     SUPPORTED_IMAGE_SUFFIXES,
     MainWindow,
 )
-from ui.theme import APP_TITLE_GRADIENT
 from ui.printing import PrintOutcome, no_printer_message
 from ui.export_dialog import AdvancedExportDialog, AdvancedExportOptions
 
@@ -486,15 +484,18 @@ class MainWindowTests(unittest.TestCase):
                 self.assertTrue(control.property("segmentItem"))
                 self.assertFalse(control.isEnabled())
 
-    def test_clear_photo_button_is_first_accessible_quiet_action(self) -> None:
+    def test_clear_photo_button_is_isolated_destructive_quiet_action(self) -> None:
         button = self.window.clear_photo_button
-        layout = button.parentWidget().layout()
 
-        self.assertEqual(layout.indexOf(button), 0)
-        self.assertIs(layout.itemAt(1).widget(), self.window.photo_rotation_control)
-        self.assertEqual(layout.spacing(), 6)
+        self.assertIsNot(button.parentWidget(), self.window.canvas_toolbar)
+        self.assertGreater(
+            button.mapTo(self.window.original_card, QPoint()).x(),
+            self.window.canvas_toolbar.mapTo(self.window.original_card, QPoint()).x()
+            + self.window.canvas_toolbar.width(),
+        )
         self.assertEqual(button.text(), "")
         self.assertEqual(button.property("variant"), "quiet")
+        self.assertTrue(button.property("danger"))
         self.assertFalse(button.icon().isNull())
         self.assertEqual(button.width(), button.height())
         self.assertEqual(button.accessibleName(), "清除照片")
@@ -615,33 +616,27 @@ class MainWindowTests(unittest.TestCase):
         self.assertFalse(self.window.crop_preview.pixmap().isNull())
         self.assertFalse(self.window.sheet_preview.pixmap().isNull())
 
-    def test_colored_background_segments_show_only_centered_accessible_dots(self) -> None:
+    def test_colored_background_segments_show_labeled_swatches(self) -> None:
         colored_radios = (
-            (self.window.white_background_radio, "白底"),
-            (self.window.blue_background_radio, "蓝底"),
-            (self.window.red_background_radio, "红底"),
+            (self.window.white_background_radio, "白", "白底", "#FFFFFF"),
+            (self.window.blue_background_radio, "蓝", "蓝底", "#438EDB"),
+            (self.window.red_background_radio, "红", "红底", "#FF0000"),
         )
 
-        for radio, accessible_name in colored_radios:
+        self.assertIsInstance(self.window.original_background_radio, SegmentRadioButton)
+        self.assertIsNone(self.window.original_background_radio.swatch_color)
+        for radio, label, accessible_name, hex_color in colored_radios:
             with self.subTest(radio=radio.objectName()):
-                self.assertEqual(radio.text(), "")
+                self.assertIsInstance(radio, SegmentRadioButton)
+                self.assertEqual(radio.text(), label)
                 self.assertEqual(radio.accessibleName(), accessible_name)
-                option = QStyleOptionButton()
-                radio.initStyleOption(option)
-                indicator = radio.style().subElementRect(
-                    QStyle.SubElement.SE_RadioButtonIndicator,
-                    option,
-                    radio,
-                )
-                self.assertAlmostEqual(
-                    indicator.center().x(),
-                    radio.rect().center().x(),
-                    delta=1,
-                )
-                self.assertAlmostEqual(
-                    indicator.center().y(),
-                    radio.rect().center().y(),
-                    delta=1,
+                self.assertIsNotNone(radio.swatch_color)
+                self.assertEqual(radio.swatch_color.name().upper(), hex_color)
+                interface = QAccessible.queryAccessibleInterface(radio)
+                self.assertIsNotNone(interface)
+                self.assertEqual(
+                    interface.role(),
+                    QAccessible.Role.RadioButton,
                 )
 
     def test_drag_enter_only_accepts_supported_local_files(self) -> None:
@@ -2429,20 +2424,19 @@ class MainWindowTests(unittest.TestCase):
         self.assertIsNone(self.window.print_button.property("variant"))
 
     def test_empty_sheet_count_is_styled_as_a_placeholder(self) -> None:
-        self.assertEqual(self.window.count_number_label.text(), "—")
-        self.assertTrue(self.window.count_number_label.property("empty"))
+        self.assertEqual(self.window.count_label.text(), "共 — 张")
+        self.assertTrue(self.window.count_label.property("empty"))
 
         self.assertTrue(self.load_portrait())
-        self.assertEqual(self.window.count_number_label.text(), "12")
-        self.assertFalse(self.window.count_number_label.property("empty"))
+        self.assertEqual(self.window.count_label.text(), "共 12 张")
+        self.assertFalse(self.window.count_label.property("empty"))
 
     def test_header_contains_restructured_export_menu_actions(self) -> None:
         header = getattr(self.window, "header_panel", None)
-        separator = getattr(self.window, "header_separator", None)
         self.assertIsNotNone(header)
-        self.assertIsNotNone(separator)
-        self.assertEqual(header.height(), 56)
+        self.assertEqual(header.height(), 48)
         self.assertEqual(header.layout().spacing(), 8)
+        self.assertFalse(hasattr(self.window, "header_separator"))
         for removed_name in (
             "output_actions_container",
             "output_actions_layout",
@@ -2451,20 +2445,10 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(hasattr(self.window, removed_name))
         title = header.findChild(QLabel, "appTitle")
         self.assertIsNotNone(title)
-        self.assertIsInstance(title, RainbowTitleLabel)
+        self.assertIs(type(title), QLabel)
         self.assertEqual(title.text(), APP_TITLE_HTML)
         self.assertEqual(title.accessibleName(), APP_NAME)
         self.assertEqual(title.textFormat(), Qt.TextFormat.RichText)
-        with patch("ui.main_window.QPainter") as painter_class:
-            title.paintEvent(None)
-        painted_gradient = painter_class.return_value.fillPath.call_args.args[1]
-        self.assertEqual(
-            [
-                (position, color.name().upper())
-                for position, color in painted_gradient.stops()
-            ],
-            list(APP_TITLE_GRADIENT),
-        )
         # The wordmark reads as plain text once the weight markup is stripped.
         self.assertEqual(
             re.sub(r"<[^>]+>", "", title.text()),
@@ -2487,7 +2471,6 @@ class MainWindowTests(unittest.TestCase):
                 self.window.history_separator,
                 self.window.import_button,
                 self.window.export_button_container,
-                separator,
                 self.window.print_button,
             ],
         )
@@ -2502,7 +2485,7 @@ class MainWindowTests(unittest.TestCase):
             self.window.export_button,
             self.window.print_button,
         ):
-            self.assertEqual(button.minimumHeight(), 36)
+            self.assertGreaterEqual(button.minimumHeight(), 32)
         self.assertIsInstance(self.window.export_button, QToolButton)
         self.assertEqual(
             self.window.export_button.popupMode(),
@@ -2513,12 +2496,13 @@ class MainWindowTests(unittest.TestCase):
             Qt.ToolButtonStyle.ToolButtonTextOnly,
         )
         self.assertIsInstance(self.window.export_button.menu(), QMenu)
-        self.assertIsInstance(separator, QFrame)
-        self.assertEqual(separator.contentsMargins().left(), 4)
-        self.assertEqual(separator.contentsMargins().right(), 4)
-        self.assertTrue(separator.isVisible())
+        self.assertEqual(self.window.history_separator.height(), 16)
 
-        menu_actions = self.window.export_button.menu().actions()
+        menu_actions = [
+            action
+            for action in self.window.export_button.menu().actions()
+            if not action.isSeparator()
+        ]
         self.assertEqual(
             [action.text() for action in menu_actions],
             [
@@ -2985,50 +2969,59 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.findChildren(QMessageBox), previous_dialogs)
         self.assertEqual(self.window.status_label.text(), "已发送到打印机")
 
-    def test_darkroom_workspace_uses_fixed_parameters_and_weighted_previews(self) -> None:
-        parameters_panel = getattr(self.window, "parameters_panel", None)
-        self.assertIsNotNone(parameters_panel)
-        right_column = getattr(self.window, "right_column", None)
+    def test_darkroom_workspace_uses_two_column_canvas_and_unified_inspector(self) -> None:
+        inspector = getattr(self.window, "inspector_panel", None)
         status_bar = getattr(self.window, "status_bar", None)
-        self.assertIsNotNone(right_column)
+        self.assertIsNotNone(inspector)
+        self.assertIs(self.window.parameters_panel, inspector)
+        self.assertIs(self.window.right_column, inspector)
         self.assertIsNotNone(status_bar)
-        self.assertEqual(self.window.minimumWidth(), 1070)
-        self.assertEqual(self.window.minimumHeight(), 680)
+        self.assertEqual(self.window.minimumWidth(), 1020)
+        self.assertEqual(self.window.minimumHeight(), 660)
 
-        self.window.resize(1070, 680)
+        self.window.resize(1200, 760)
         self.app.processEvents()
 
-        self.assertEqual(parameters_panel.width(), 220)
-        self.assertLess(parameters_panel.x(), self.window.original_card.x())
-        self.assertLess(self.window.original_card.x(), right_column.x())
-        self.assertLess(self.window.crop_card.y(), self.window.sheet_card.y())
-        self.assertLessEqual(
-            abs(self.window.crop_card.height() - self.window.sheet_card.height()),
-            2,
-        )
+        self.assertEqual(self.window.preview_splitter.count(), 2)
+        self.assertLess(self.window.original_card.x(), inspector.x())
+        self.assertGreater(self.window.original_card.width(), inspector.width() * 2)
+        self.assertGreaterEqual(inspector.width(), 316)
+        self.assertLessEqual(inspector.width(), 440)
         self.assertEqual(status_bar.height(), 28)
         self.assertIs(self.window.status_label.parentWidget(), status_bar)
         self.assertIs(self.window.progress_bar.parentWidget(), status_bar)
 
-        vertically_ordered_controls = (
+        # Preview well sits above spec/background, which sit above side-by-side
+        # spacing inputs and cut-lines toggle inside the unified inspector.
+        ordered_rows = (
+            self.window.preview_well,
             self.window.spec_combo,
-            self.window.original_background_radio,
+            self.window.background_selector,
             self.window.gap_spin,
-            self.window.margin_spin,
             self.window.cut_lines_check,
         )
         y_positions = []
-        for control in vertically_ordered_controls:
-            with self.subTest(control=control.accessibleName() or control.text()):
-                top_left = control.mapTo(parameters_panel, QPoint(0, 0))
+        for control in ordered_rows:
+            with self.subTest(control=control.objectName() or control.accessibleName()):
+                top_left = control.mapTo(inspector, QPoint(0, 0))
                 bottom_right = control.mapTo(
-                    parameters_panel,
+                    inspector,
                     control.rect().bottomRight(),
                 )
-                self.assertTrue(parameters_panel.rect().contains(top_left))
-                self.assertTrue(parameters_panel.rect().contains(bottom_right))
+                self.assertTrue(inspector.rect().contains(top_left))
+                self.assertTrue(inspector.rect().contains(bottom_right))
                 y_positions.append(top_left.y())
         self.assertEqual(y_positions, sorted(y_positions))
+
+        # Gap and margin live side-by-side on the same horizontal row.
+        self.assertEqual(
+            self.window.gap_spin.mapTo(inspector, QPoint()).y(),
+            self.window.margin_spin.mapTo(inspector, QPoint()).y(),
+        )
+        self.assertLess(
+            self.window.gap_spin.mapTo(inspector, QPoint()).x(),
+            self.window.margin_spin.mapTo(inspector, QPoint()).x(),
+        )
 
         radio_widths = [
             radio.width()
@@ -3041,23 +3034,22 @@ class MainWindowTests(unittest.TestCase):
         ]
         self.assertLessEqual(max(radio_widths) - min(radio_widths), 1)
 
-        # Do not measure this ratio at the 1070x680 minimum: control minimum
-        # widths then dominate and depend on font metrics (CI 1.2253 vs local
-        # 1.2071, with CI missing Sans Serif).  Once stretch weights dominate,
-        # measurements from 1200 to 2400 px stay near 1.151 (range 0.0007).
-        self.window.resize(1600, 900)
+        # Preview switcher toggles cleanly between 4R sheet and single photo.
+        self.assertEqual(self.window.preview_stack.currentIndex(), 0)
+        self.window.single_tab_radio.click()
         self.app.processEvents()
-        preview_ratio = self.window.original_card.width() / right_column.width()
-        self.assertGreater(preview_ratio, 1.13)
-        self.assertLess(preview_ratio, 1.17)
+        self.assertEqual(self.window.preview_stack.currentIndex(), 1)
+        self.window.sheet_tab_radio.click()
+        self.app.processEvents()
+        self.assertEqual(self.window.preview_stack.currentIndex(), 0)
 
-    def test_sheet_count_uses_visual_labels_without_changing_count_contract(self) -> None:
+    def test_sheet_count_is_integrated_inline_with_sheet_preview(self) -> None:
         self.assertTrue(self.load_portrait())
 
         self.assertEqual(self.window.count_label.text(), "共 12 张")
-        self.assertTrue(self.window.count_label.isHidden())
-        self.assertEqual(self.window.count_number_label.text(), "12")
-        self.assertEqual(self.window.count_unit_label.text(), "张")
+        self.assertFalse(self.window.count_label.isHidden())
+        self.assertFalse(hasattr(self.window, "count_number_label"))
+        self.assertIn("3列×4行", self.window.preview_meta_label.text())
         self.assertEqual(self.window.sheet_preview.objectName(), "paperPreview")
 
         shadow = self.window.sheet_preview.graphicsEffect()

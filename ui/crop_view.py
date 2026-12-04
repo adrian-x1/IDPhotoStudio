@@ -66,9 +66,11 @@ class CropView(QWidget):
         self._drag_start_point: QPointF | None = None
         self._drag_start_box: CropBox | None = None
         self._drag_changed = False
+        self._empty_hovered = False
 
         self.setMinimumSize(160, 220)
-        self.setObjectName("previewCanvas")
+        self.setObjectName("cropCanvas")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setContentsMargins(
             self.STAGE_INSET,
             self.STAGE_INSET,
@@ -215,6 +217,20 @@ class CropView(QWidget):
         )
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._drag_mode is not None:
+            guide_pen = QPen(QColor(255, 255, 255, 58), 1.0)
+            painter.setPen(guide_pen)
+            center_x = crop_rect.center().x()
+            eye_y = crop_rect.top() + crop_rect.height() * 0.42
+            painter.drawLine(
+                QPointF(center_x, crop_rect.top()),
+                QPointF(center_x, crop_rect.bottom()),
+            )
+            painter.drawLine(
+                QPointF(crop_rect.left(), eye_y),
+                QPointF(crop_rect.right(), eye_y),
+            )
+
         frame_color = QColor(
             255,
             255,
@@ -254,24 +270,49 @@ class CropView(QWidget):
 
     def _paint_empty_state(self, painter: QPainter) -> None:
         painter.save()
-        # Drawn rather than styled: Qt renders a 1px dashed stylesheet border
-        # as faint dots that read as a glitch, not as a place to drop a photo.
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        drop_zone_pen = QPen(QColor(COLORS["drop_zone"]), 1.5)
-        drop_zone_pen.setDashPattern([4.0, 3.0])
-        painter.setPen(drop_zone_pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(
-            QRectF(self.contentsRect()).adjusted(0.75, 0.75, -0.75, -0.75),
-            8.0,
-            8.0,
+        bounds = QRectF(self.contentsRect())
+        card_width = min(max(bounds.width() - 40.0, 120.0), 380.0)
+        card_height = min(max(bounds.height() - 40.0, 160.0), 236.0)
+        card_rect = QRectF(
+            bounds.center().x() - card_width / 2.0,
+            bounds.center().y() - card_height / 2.0,
+            card_width,
+            card_height,
         )
-        icon_size = 40
-        icon_top = self.rect().center().y() - 56
-        icon_left = self.rect().center().x() - icon_size // 2
+
+        painter.setBrush(
+            QColor(COLORS["surface_elevated"] if self._empty_hovered else COLORS["surface"])
+        )
+        border_color = QColor(
+            COLORS["focus"] if self._empty_hovered else COLORS["drop_zone"]
+        )
+        drop_zone_pen = QPen(border_color, 1.5)
+        drop_zone_pen.setDashPattern([5.0, 4.0])
+        painter.setPen(drop_zone_pen)
+        painter.drawRoundedRect(card_rect, 16.0, 16.0)
+
+        medallion_size = 54.0
+        medallion_top = card_rect.center().y() - 56.0
+        medallion_rect = QRectF(
+            card_rect.center().x() - medallion_size / 2.0,
+            medallion_top,
+            medallion_size,
+            medallion_size,
+        )
+        painter.setPen(QPen(QColor(COLORS["border"]), 1.0))
+        painter.setBrush(QColor(COLORS["control"]))
+        painter.drawEllipse(medallion_rect)
+
+        icon_size = 24
         icon = QIcon(str(CONTROL_ICON_PATHS["add_photo"]))
         painter.drawPixmap(
-            QRect(icon_left, icon_top, icon_size, icon_size),
+            QRect(
+                round(medallion_rect.center().x() - icon_size / 2),
+                round(medallion_rect.center().y() - icon_size / 2),
+                icon_size,
+                icon_size,
+            ),
             icon.pixmap(icon_size, icon_size),
         )
 
@@ -280,11 +321,11 @@ class CropView(QWidget):
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
         painter.setPen(QColor(COLORS["text"]))
-        title_rect = QRect(
-            0,
-            icon_top + icon_size + 10,
-            self.width(),
-            22,
+        title_rect = QRectF(
+            card_rect.left() + 16.0,
+            medallion_rect.bottom() + 16.0,
+            card_rect.width() - 32.0,
+            22.0,
         )
         painter.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, self.EMPTY_TITLE)
 
@@ -292,7 +333,12 @@ class CropView(QWidget):
         font.setWeight(QFont.Weight.Normal)
         painter.setFont(font)
         painter.setPen(QColor(COLORS["muted_text"]))
-        helper_rect = QRect(0, title_rect.bottom() + 2, self.width(), 18)
+        helper_rect = QRectF(
+            card_rect.left() + 16.0,
+            title_rect.bottom() + 4.0,
+            card_rect.width() - 32.0,
+            20.0,
+        )
         painter.drawText(
             helper_rect,
             Qt.AlignmentFlag.AlignCenter,
@@ -304,31 +350,34 @@ class CropView(QWidget):
         text = self.crop_size_text
         if not text:
             return
+        painter.save()
+        font = painter.font()
+        font.setPixelSize(11)
+        font.setWeight(QFont.Weight.Medium)
+        painter.setFont(font)
         metrics = painter.fontMetrics()
-        padding_x = 8.0
+        padding_x = 9.0
         padding_y = 4.0
         width = metrics.horizontalAdvance(text) + padding_x * 2
         height = metrics.height() + padding_y * 2
         badge = QRectF(
-            image_rect.right() - width - 8.0,
-            image_rect.bottom() - height - 8.0,
+            image_rect.right() - width - 10.0,
+            image_rect.bottom() - height - 10.0,
             width,
             height,
         )
-        # Sits on the photo itself, so it needs to read over any colour.
-        painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 165))
-        painter.drawRoundedRect(badge, 5.0, 5.0)
-        painter.restore()
+        painter.setPen(QPen(QColor(255, 255, 255, 32), 1.0))
+        painter.setBrush(QColor(12, 13, 16, 196))
+        painter.drawRoundedRect(badge, 6.0, 6.0)
         color_name = (
             COLORS["warning_text"]
             if self.crop_size_is_insufficient
-            else COLORS["muted_text"]
+            else COLORS["text"]
         )
         painter.setPen(QColor(color_name))
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
@@ -358,11 +407,24 @@ class CropView(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag_mode is None:
+            if self._pixmap is None or self._pixmap.isNull():
+                if not self._empty_hovered:
+                    self._empty_hovered = True
+                    self.update()
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                super().mouseMoveEvent(event)
+                return
             self._update_cursor(event.position())
             super().mouseMoveEvent(event)
             return
         self._update_drag(event.position())
         event.accept()
+
+    def leaveEvent(self, event) -> None:
+        if self._empty_hovered:
+            self._empty_hovered = False
+            self.update()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if (

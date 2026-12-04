@@ -1,4 +1,4 @@
-"""Single-window three-pane interface for the stage 2 workflow."""
+"""Single-window unified two-column darkroom studio interface."""
 
 from __future__ import annotations
 
@@ -30,12 +30,12 @@ from PySide6.QtGui import (
     QFocusEvent,
     QFontMetrics,
     QKeySequence,
-    QLinearGradient,
     QPainter,
     QPaintEvent,
-    QPainterPath,
+    QPen,
     QPixmap,
     QResizeEvent,
+    QShowEvent,
     QUndoStack,
     QValidator,
 )
@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -59,6 +60,7 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QSplitter,
     QSizePolicy,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -94,7 +96,7 @@ from core.layout import (
 )
 from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
-from core.units import px_to_mm
+from core.units import mm_to_px, px_to_mm
 from ui import detector_warmup
 from ui.crop_view import CropView
 from ui.edit_history import EditCommand, EditState
@@ -103,7 +105,6 @@ from ui.liquid_glass import LiquidGlassSegmentedControl
 from ui.matting_worker import MattingWorker
 from ui.printing import PrintOutcome, no_printer_message, print_sheet
 from ui.theme import (
-    APP_TITLE_GRADIENT,
     COLORS,
     apply_theme,
     control_icon,
@@ -115,9 +116,12 @@ if TYPE_CHECKING:
 
 ORIGINAL_BACKGROUND = "保持原底"
 APP_NAME = "ID Photo Studio"
-# "Studio" drops to a light weight against the 600 set in the theme, so the
-# wordmark reads as one phrase with a quiet tail rather than two shouted words.
-APP_TITLE_HTML = 'ID Photo<span style="font-weight:300;"> Studio</span>'
+# Restrained monochrome wordmark: "ID Photo" carries weight while "Studio"
+# steps back to muted text, replacing the loud rainbow title.
+APP_TITLE_HTML = (
+    f'ID Photo<span style="font-weight:400; color:{COLORS["muted_text"]};">'
+    ' Studio</span>'
+)
 CUSTOM_SPEC_LABEL = "自定义尺寸"
 CUSTOM_PIXEL_SPEC_LABEL = "自定义像素"
 CUSTOM_SIZE_LIMITS = {
@@ -202,7 +206,11 @@ class ImagePreview(QLabel):
         self._empty_text = empty_text
         self._source_pixmap: QPixmap | None = None
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(120, 100)
+        self.setMinimumSize(100, 80)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Ignored,
+        )
         self.setObjectName("previewCanvas")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAccessibleName(accessible_name)
@@ -225,11 +233,18 @@ class ImagePreview(QLabel):
         super().resizeEvent(event)
         self._fit_pixmap()
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._fit_pixmap()
+
     def _fit_pixmap(self) -> None:
         if self._source_pixmap is None or self._source_pixmap.isNull():
             return
         available = self.contentsRect().size()
         if available.width() <= 0 or available.height() <= 0:
+            available = self.minimumSize()
+        if available.width() <= 0 or available.height() <= 0:
+            self.setPixmap(self._source_pixmap)
             return
         self.setPixmap(
             self._source_pixmap.scaled(
@@ -240,88 +255,104 @@ class ImagePreview(QLabel):
         )
 
 
-class RainbowTitleLabel(QLabel):
-    """Paint the wordmark with one continuous horizontal color gradient."""
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        main_text = "ID Photo"
-        studio_text = " Studio"
-        main_font = self.font()
-        studio_font = QFont(main_font)
-        studio_font.setWeight(QFont.Weight.Light)
-        main_metrics = QFontMetrics(main_font)
-        studio_metrics = QFontMetrics(studio_font)
-        main_width = main_metrics.horizontalAdvance(main_text)
-        total_width = main_width + studio_metrics.horizontalAdvance(studio_text)
-
-        content = self.contentsRect()
-        baseline = (
-            content.top()
-            + (content.height() - main_metrics.height()) / 2
-            + main_metrics.ascent()
-        )
-        path = QPainterPath()
-        path.addText(float(content.left()), baseline, main_font, main_text)
-        path.addText(
-            float(content.left() + main_width),
-            baseline,
-            studio_font,
-            studio_text,
-        )
-
-        gradient = QLinearGradient(
-            float(content.left()),
-            0.0,
-            float(content.left() + total_width),
-            0.0,
-        )
-        for position, color in APP_TITLE_GRADIENT:
-            gradient.setColorAt(position, QColor(color))
-        painter.fillPath(path, gradient)
-
-
 class SegmentRadioButton(QRadioButton):
     """A segmented-control item that keeps radio semantics and paints itself.
 
     Neither stock widget can do both jobs.  A plain QRadioButton cannot centre
     its label -- Qt reserves indicator spacing even at zero indicator width and
     QSS has no text-align for it -- while a checkable QPushButton centres fine
-    but reports itself to screen readers as a check box, losing the one-of-two
+    but reports itself to screen readers as a check box, losing the one-of-N
     meaning.  Painting the whole control keeps the radio role and the centred
-    label, and leaves QMacStyle no sub-control to draw over, which is the flaw
-    behind the native circle that once showed up in the packaged app.
+    label (plus an optional color swatch dot), and leaves QMacStyle no
+    sub-control to draw over, preventing native indicators in the frozen app.
     """
 
     RADIUS = 6.0
     PADDING_PX = 8
-    MIN_HEIGHT_PX = 30
+    MIN_HEIGHT_PX = 28
+    SWATCH_DIAMETER_PX = 10.0
+    SWATCH_GAP_PX = 5.0
 
-    def __init__(self, text: str) -> None:
+    def __init__(
+        self,
+        text: str,
+        *,
+        swatch_color: str | None = None,
+    ) -> None:
         super().__init__(text)
+        self._swatch_color = QColor(swatch_color) if swatch_color else None
         self.setProperty("segmentItem", True)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
-    def sizeHint(self) -> QSize:
-        """Measure the label alone.
+    @property
+    def swatch_color(self) -> QColor | None:
+        return self._swatch_color
 
-        QRadioButton's own hint reserves room for an indicator that is never
-        drawn here, which made the widget ask for more width than the fixed
-        segmented control can give it.
-        """
+    def sizeHint(self) -> QSize:
+        """Measure the optional color swatch and label alone."""
         metrics = QFontMetrics(self.font())
+        content_width = metrics.horizontalAdvance(self.text())
+        if self._swatch_color is not None:
+            content_width += round(self.SWATCH_DIAMETER_PX)
+            if self.text():
+                content_width += round(self.SWATCH_GAP_PX)
         return QSize(
-            metrics.horizontalAdvance(self.text()) + 2 * self.PADDING_PX,
+            content_width + 2 * self.PADDING_PX,
             max(metrics.height() + 8, self.MIN_HEIGHT_PX),
         )
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
+
+    def _paint_content(self, painter: QPainter, text_color: QColor) -> None:
+        metrics = QFontMetrics(painter.font())
+        label = self.text()
+        text_width = metrics.horizontalAdvance(label) if label else 0
+        if self._swatch_color is None:
+            painter.setPen(text_color)
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, label)
+            return
+
+        diameter = self.SWATCH_DIAMETER_PX
+        gap = self.SWATCH_GAP_PX if label else 0.0
+        total_width = diameter + gap + text_width
+        start_x = (self.width() - total_width) / 2.0
+        center_y = self.height() / 2.0
+
+        swatch_rect = QRectF(
+            start_x,
+            center_y - diameter / 2.0,
+            diameter,
+            diameter,
+        )
+        painter.save()
+        if not self.isEnabled():
+            painter.setOpacity(0.45)
+        painter.setBrush(self._swatch_color)
+        ring_color = (
+            QColor(170, 176, 190, 130)
+            if self._swatch_color.lightness() > 220
+            else QColor(255, 255, 255, 90)
+        )
+        painter.setPen(QPen(ring_color, 1.0))
+        painter.drawEllipse(swatch_rect)
+        painter.restore()
+
+        if label:
+            text_rect = QRectF(
+                start_x + diameter + gap,
+                0.0,
+                text_width + 2.0,
+                float(self.height()),
+            )
+            painter.setPen(text_color)
+            painter.drawText(
+                text_rect,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
@@ -337,9 +368,9 @@ class SegmentRadioButton(QRadioButton):
             text_color = QColor(COLORS["disabled_text"])
         elif self.isChecked():
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(COLORS["primary"]))
+            painter.setBrush(QColor(COLORS["thumb"]))
             painter.drawRoundedRect(box, self.RADIUS, self.RADIUS)
-            text_color = QColor(COLORS["on_primary"])
+            text_color = QColor(COLORS["text"])
         elif self.underMouse():
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(COLORS["control_hover"]))
@@ -350,9 +381,7 @@ class SegmentRadioButton(QRadioButton):
 
         if self.hasFocus() and self.isEnabled():
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(
-                QColor(COLORS["on_primary"] if self.isChecked() else COLORS["focus"])
-            )
+            painter.setPen(QColor(COLORS["focus"]))
             painter.drawRoundedRect(box, self.RADIUS, self.RADIUS)
 
         font = self.font()
@@ -360,20 +389,14 @@ class SegmentRadioButton(QRadioButton):
             QFont.Weight.DemiBold if self.isChecked() else QFont.Weight.Medium
         )
         painter.setFont(font)
-        painter.setPen(text_color)
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+        self._paint_content(painter, text_color)
 
     def _paint_on_glass(
         self,
         painter: QPainter,
         glass: LiquidGlassSegmentedControl,
     ) -> None:
-        """Paint the label only; the glass thumb shows the selection.
-
-        The label follows the thumb rather than the checked state, so it
-        lights up as the glass slides or is dragged over it.  Magnifying it
-        is the glass's job: the lens overlay redraws it enlarged.
-        """
+        """Paint the label/swatch only; the glass thumb shows the selection."""
         coverage = glass.coverage(self)
         if not self.isEnabled():
             text_color = QColor(COLORS["disabled_text"])
@@ -398,8 +421,7 @@ class SegmentRadioButton(QRadioButton):
             QFont.Weight.DemiBold if coverage > 0.5 else QFont.Weight.Medium
         )
         painter.setFont(font)
-        painter.setPen(text_color)
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+        self._paint_content(painter, text_color)
 
 
 class SpacingSpinBox(QDoubleSpinBox):
@@ -411,9 +433,9 @@ class SpacingSpinBox(QDoubleSpinBox):
     button and placing it in ``resizeEvent`` keeps it centred at any size.
     """
 
-    ARROW_ZONE_PX = 28
-    KNOB_PX = 28
-    KNOB_ICON_PX = 20
+    ARROW_ZONE_PX = 24
+    KNOB_PX = 24
+    KNOB_ICON_PX = 16
 
     def __init__(self, accessible_name: str, reset_tooltip: str) -> None:
         super().__init__()
@@ -604,10 +626,12 @@ class MainWindow(QMainWindow):
                 )
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
-        self.setMinimumSize(1070, 680)
+        self.setMinimumSize(1020, 660)
         self.resize(1200, 760)
         self._build_ui()
         self._connect_signals()
+        self._refresh_spec_meta()
+        self._refresh_preview_meta()
         self._recorded_state = self._capture_state()
         # macOS keeps buttons and combo boxes out of the tab chain, so Qt would
         # hand the opening focus to the first text field -- the gap spin box --
@@ -688,39 +712,37 @@ class MainWindow(QMainWindow):
         self.app_shell.setObjectName("appShell")
         self.app_shell.setProperty("dragActive", False)
         root = QVBoxLayout(self.app_shell)
-        root.setContentsMargins(12, 8, 12, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        self.header_panel = QWidget()
+        # -- Unified Top Bar -------------------------------------------------
+        self.header_panel = QFrame()
         self.header_panel.setObjectName("headerPanel")
-        self.header_panel.setFixedHeight(56)
+        self.header_panel.setFixedHeight(48)
         header_layout = QHBoxLayout(self.header_panel)
-        header_layout.setContentsMargins(4, 0, 4, 0)
+        header_layout.setContentsMargins(16, 0, 16, 0)
         header_layout.setSpacing(8)
 
-        app_title = RainbowTitleLabel(APP_TITLE_HTML)
+        app_title = QLabel(APP_TITLE_HTML)
         app_title.setObjectName("appTitle")
         app_title.setTextFormat(Qt.TextFormat.RichText)
         app_title.setAccessibleName(APP_NAME)
-        header_layout.addWidget(app_title)
+        header_layout.addWidget(app_title, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addStretch(1)
 
-        # Straight in the header, like the buttons beside them: macOS shifts
-        # push buttons by their layout margins, and only buttons laid out the
-        # same way line up.
         self.undo_button = self._history_button("undo", "撤销")
         self.redo_button = self._history_button("redo", "重做")
         for button in (self.undo_button, self.redo_button):
             header_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.history_separator = QFrame()
-        self.history_separator.setObjectName("outputSeparator")
-        self.history_separator.setFrameShape(QFrame.Shape.VLine)
-        self.history_separator.setContentsMargins(4, 0, 4, 0)
-        header_layout.addWidget(self.history_separator)
+        self.history_separator = self._toolbar_divider()
+        header_layout.addWidget(
+            self.history_separator, 0, Qt.AlignmentFlag.AlignVCenter
+        )
 
         self.import_button = QPushButton("导入")
-        self.import_button.setMinimumHeight(36)
+        self.import_button.setMinimumHeight(32)
+        self.import_button.setMinimumWidth(72)
         self.import_button.setAccessibleName("导入照片")
         self.import_button.setToolTip(
             f"导入照片（{self._shortcut_hint(self.import_action)}）"
@@ -738,7 +760,8 @@ class MainWindow(QMainWindow):
         self.export_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextOnly
         )
-        self.export_button.setFixedHeight(36)
+        self.export_button.setFixedHeight(34)
+        self.export_button.setMinimumWidth(72)
         self.export_button.setToolTip(
             f"导出（{self._shortcut_hint(self.export_menu_action)}）"
         )
@@ -755,6 +778,7 @@ class MainWindow(QMainWindow):
         # A shortcut only fires for an action on a visible widget, and the
         # menu is hidden until it pops up.
         self.addAction(self.advanced_export_action)
+        self.export_menu.addSeparator()
         sheet_section = QAction("6 寸相纸", self.export_menu)
         sheet_section.setEnabled(False)
         sheet_section.setSeparator(False)
@@ -765,26 +789,14 @@ class MainWindow(QMainWindow):
         self.export_button.setMenu(self.export_menu)
 
         self.export_button_container: QWidget = self.export_button
-        if QApplication.platformName() == "cocoa":
-            self.export_button_container = QWidget()
-            self.export_button_container.setFixedHeight(40)
-            export_button_layout = QHBoxLayout(self.export_button_container)
-            export_button_layout.setContentsMargins(0, 4, 0, 0)
-            export_button_layout.setSpacing(0)
-            export_button_layout.addWidget(self.export_button)
         header_layout.addWidget(
             self.export_button_container, 0, Qt.AlignmentFlag.AlignVCenter
         )
 
-        self.header_separator = QFrame()
-        self.header_separator.setObjectName("outputSeparator")
-        self.header_separator.setFrameShape(QFrame.Shape.VLine)
-        self.header_separator.setContentsMargins(4, 0, 4, 0)
-        header_layout.addWidget(self.header_separator)
-
         self.print_button = QPushButton("打印")
         self.print_button.setAccessibleName("打印")
-        self.print_button.setMinimumHeight(36)
+        self.print_button.setMinimumHeight(32)
+        self.print_button.setMinimumWidth(72)
         self.print_button.setToolTip(
             f"打印（{self._shortcut_hint(self.print_action)}）"
         )
@@ -792,143 +804,36 @@ class MainWindow(QMainWindow):
             self.print_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
 
+        for button in (
+            self.undo_button,
+            self.redo_button,
+            self.import_button,
+            self.export_button,
+            self.print_button,
+        ):
+            # Ignore QMacStyle's hidden native push-button margins so every
+            # header button shares the exact same top edge and centre line.
+            button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+
         self._refresh_output_actions_enabled()
         root.addWidget(self.header_panel)
         if QApplication.platformName() == "cocoa":
             self._build_menu_bar()
 
-        self.parameters_panel = QFrame()
-        self.parameters_panel.setObjectName("parametersPanel")
-        self.parameters_panel.setProperty("card", True)
-        self.parameters_panel.setFixedWidth(220)
-        parameter_rows = QVBoxLayout(self.parameters_panel)
-        parameter_rows.setContentsMargins(12, 14, 12, 14)
-        parameter_rows.setSpacing(8)
-
-        settings_title = QLabel("输出设置")
-        settings_title.setObjectName("sectionTitle")
-        parameter_rows.addWidget(settings_title)
-        parameter_rows.addSpacing(4)
-
-        parameter_rows.addWidget(self._field_label("规格"))
-        self.spec_combo = QComboBox()
-        self.spec_combo.addItems(self.specs)
-        self.spec_combo.addItem(CUSTOM_SPEC_LABEL)
-        self.spec_combo.addItem(CUSTOM_PIXEL_SPEC_LABEL)
-        self.spec_combo.setAccessibleName("证件照规格")
-        parameter_rows.addWidget(self.spec_combo)
-        parameter_rows.addSpacing(4)
-
-        (
-            self.custom_size_row,
-            self.custom_width_spin,
-            self.custom_height_spin,
-        ) = self._custom_size_fields(
-            "自定义证件照尺寸", "自定义宽度", "自定义高度", "mm"
-        )
-        parameter_rows.addWidget(self.custom_size_row)
-        (
-            self.custom_pixel_row,
-            self.custom_pixel_width_spin,
-            self.custom_pixel_height_spin,
-        ) = self._custom_size_fields(
-            "自定义证件照像素", "自定义像素宽度", "自定义像素高度", "px"
-        )
-        parameter_rows.addWidget(self.custom_pixel_row)
-        parameter_rows.addSpacing(4)
-
-        parameter_rows.addWidget(self._field_label("底色"))
-        self.background_group = QButtonGroup(self)
-        self.original_background_radio = QRadioButton("原底")
-        self.original_background_radio.setAccessibleName(ORIGINAL_BACKGROUND)
-        self.white_background_radio = QRadioButton("")
-        self.white_background_radio.setAccessibleName("白底")
-        self.blue_background_radio = QRadioButton("")
-        self.blue_background_radio.setAccessibleName("蓝底")
-        self.red_background_radio = QRadioButton("")
-        self.red_background_radio.setAccessibleName("红底")
-        background_radios = (
-            (self.original_background_radio, "backgroundOriginal"),
-            (self.white_background_radio, "backgroundWhite"),
-            (self.blue_background_radio, "backgroundBlue"),
-            (self.red_background_radio, "backgroundRed"),
-        )
-        for radio, object_name in background_radios:
-            radio.setObjectName(object_name)
-            radio.setProperty("segment", True)
-            radio.setSizePolicy(
-                QSizePolicy.Policy.Ignored,
-                QSizePolicy.Policy.Fixed,
-            )
-            self.background_group.addButton(radio)
-        self.original_background_radio.setChecked(True)
-
-        self.background_selector = LiquidGlassSegmentedControl()
-        self.background_selector.setObjectName("backgroundSelector")
-        self.background_selector.setProperty("segmentedControl", True)
-        background_layout = QHBoxLayout(self.background_selector)
-        background_layout.setContentsMargins(1, 1, 1, 1)
-        background_layout.setSpacing(0)
-        for radio, _ in background_radios:
-            background_layout.addWidget(radio, 1)
-        self.background_selector.set_buttons(
-            [radio for radio, _ in background_radios]
-        )
-        parameter_rows.addWidget(self.background_selector)
-        parameter_rows.addSpacing(8)
-
-        # Above: what the photo is.  Below: how it is laid out on the sheet.
-        self.parameter_group_divider = QFrame()
-        self.parameter_group_divider.setObjectName("panelDivider")
-        parameter_rows.addWidget(self.parameter_group_divider)
-        parameter_rows.addSpacing(4)
-
-        parameter_rows.addWidget(self._field_label("间距"))
-        gap_row = QHBoxLayout()
-        gap_row.setContentsMargins(0, 0, 0, 0)
-        gap_row.setSpacing(8)
-        self.gap_spin = SpacingSpinBox("照片间距", "恢复默认间距")
-        gap_row.addWidget(self.gap_spin, 1)
-        gap_row.addWidget(self._field_label("mm"))
-        parameter_rows.addLayout(gap_row)
-        parameter_rows.addSpacing(4)
-
-        parameter_rows.addWidget(self._field_label("边距"))
-        margin_row = QHBoxLayout()
-        margin_row.setContentsMargins(0, 0, 0, 0)
-        margin_row.setSpacing(8)
-        self.margin_spin = SpacingSpinBox("相纸边距", "恢复默认边距")
-        margin_row.addWidget(self.margin_spin, 1)
-        margin_row.addWidget(self._field_label("mm"))
-        parameter_rows.addLayout(margin_row)
-        parameter_rows.addSpacing(4)
-
-        self.cut_lines_check = QCheckBox("裁剪线")
-        self.cut_lines_check.setChecked(False)
-        self.cut_lines_check.setAccessibleName("显示裁剪线")
-        parameter_rows.addWidget(self.cut_lines_check)
-        parameter_rows.addStretch(1)
-
+        # -- Left Column: Seamless Darkroom Crop Canvas ----------------------
         self.crop_view = CropView()
         self.original_preview = self.crop_view
-        self.crop_preview = ImagePreview("等待裁剪结果", "裁剪和换底预览")
-        self.sheet_preview = ImagePreview("等待生成 6 寸相纸", "相纸排版预览")
-        self.sheet_preview.setObjectName("paperPreview")
-        paper_shadow = QGraphicsDropShadowEffect(self.sheet_preview)
-        paper_shadow.setBlurRadius(18)
-        paper_shadow.setOffset(0, 3)
-        paper_shadow.setColor(QColor(0, 0, 0, 115))
-        self.sheet_preview.setGraphicsEffect(paper_shadow)
 
         self.clear_photo_button = QPushButton("")
         self.clear_photo_button.setProperty("variant", "quiet")
-        self.clear_photo_button.setIcon(
-            control_icon("trash")
-        )
-        self.clear_photo_button.setIconSize(QSize(16, 16))
+        self.clear_photo_button.setProperty("iconOnly", True)
+        self.clear_photo_button.setProperty("danger", True)
+        self.clear_photo_button.setIcon(control_icon("trash"))
+        self.clear_photo_button.setIconSize(QSize(15, 15))
         self.clear_photo_button.setAccessibleName("清除照片")
         self.clear_photo_button.setToolTip("清除当前照片，回到初始状态")
         self.clear_photo_button.setFixedSize(32, 32)
+        self.clear_photo_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.clear_photo_button.setEnabled(False)
 
         self.reset_crop_button = QPushButton("重置")
@@ -937,7 +842,7 @@ class MainWindow(QMainWindow):
             "重置照片角度、裁剪方向和 AI 裁剪框"
         )
         self.reset_crop_button.setToolTip("恢复原始照片和 AI 初始裁剪位置")
-        self.reset_crop_button.setMinimumWidth(44)
+        self.reset_crop_button.setMinimumWidth(48)
         self.reset_crop_button.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
@@ -946,20 +851,16 @@ class MainWindow(QMainWindow):
         self.photo_rotation_control = QFrame()
         self.photo_rotation_control.setProperty("segmentedControl", True)
         self.photo_rotation_control.setAccessibleName("照片旋转")
-        self.photo_rotation_control.setFixedWidth(76)
+        self.photo_rotation_control.setFixedWidth(68)
         photo_rotation_layout = QHBoxLayout(self.photo_rotation_control)
         photo_rotation_layout.setContentsMargins(1, 1, 1, 1)
         photo_rotation_layout.setSpacing(0)
 
         self.rotate_photo_left_button = QPushButton("")
         self.rotate_photo_left_button.setProperty("segmentItem", True)
-        self.rotate_photo_left_button.setIcon(
-            control_icon("rotate_left")
-        )
-        self.rotate_photo_left_button.setIconSize(QSize(16, 16))
-        self.rotate_photo_left_button.setAccessibleName(
-            "向左旋转照片 90 度"
-        )
+        self.rotate_photo_left_button.setIcon(control_icon("rotate_left"))
+        self.rotate_photo_left_button.setIconSize(QSize(15, 15))
+        self.rotate_photo_left_button.setAccessibleName("向左旋转照片 90 度")
         self.rotate_photo_left_button.setToolTip(
             "照片向左旋转 90°；裁剪框方向不变，可连续点击"
             f"（{self._shortcut_hint(self.rotate_left_action)}）"
@@ -980,13 +881,9 @@ class MainWindow(QMainWindow):
 
         self.rotate_photo_right_button = QPushButton("")
         self.rotate_photo_right_button.setProperty("segmentItem", True)
-        self.rotate_photo_right_button.setIcon(
-            control_icon("rotate_right")
-        )
-        self.rotate_photo_right_button.setIconSize(QSize(16, 16))
-        self.rotate_photo_right_button.setAccessibleName(
-            "向右旋转照片 90 度"
-        )
+        self.rotate_photo_right_button.setIcon(control_icon("rotate_right"))
+        self.rotate_photo_right_button.setIconSize(QSize(15, 15))
+        self.rotate_photo_right_button.setAccessibleName("向右旋转照片 90 度")
         self.rotate_photo_right_button.setToolTip(
             "照片向右旋转 90°；裁剪框方向不变，可连续点击"
             f"（{self._shortcut_hint(self.rotate_right_action)}）"
@@ -1004,12 +901,13 @@ class MainWindow(QMainWindow):
         self.crop_orientation_control = LiquidGlassSegmentedControl()
         self.crop_orientation_control.setProperty("segmentedControl", True)
         self.crop_orientation_control.setAccessibleName("裁剪框方向")
-        # 107 rather than 106 so the two segments split the inner width evenly
-        # (107 - 2 margins - 1 divider = 104, i.e. 52 each).
-        self.crop_orientation_control.setFixedWidth(107)
+        # 117 rather than 116 so the two segments split the inner width evenly
+        # (117 - 4 margins - 1 divider = 112, i.e. 56 each).
+        self.crop_orientation_control.setFixedWidth(117)
+        self.crop_orientation_control.setFixedHeight(32)
         self.crop_orientation_control.setEnabled(False)
         crop_orientation_layout = QHBoxLayout(self.crop_orientation_control)
-        crop_orientation_layout.setContentsMargins(1, 1, 1, 1)
+        crop_orientation_layout.setContentsMargins(2, 2, 2, 2)
         crop_orientation_layout.setSpacing(0)
 
         self.crop_orientation_group = QButtonGroup(self)
@@ -1041,85 +939,255 @@ class MainWindow(QMainWindow):
             (self.portrait_crop_radio, self.landscape_crop_radio)
         )
 
-        crop_header_actions = QWidget()
-        crop_header_layout = QHBoxLayout(crop_header_actions)
-        crop_header_layout.setContentsMargins(0, 0, 0, 0)
-        crop_header_layout.setSpacing(6)
-        crop_header_layout.addWidget(self.clear_photo_button)
-        crop_header_layout.addWidget(self.photo_rotation_control)
-        crop_header_layout.addWidget(self.crop_orientation_control)
-        crop_header_layout.addWidget(self.reset_crop_button)
+        # Floating bottom bar: adjustments sit together in a centred dark
+        # capsule while the destructive clear-photo button sits isolated on the
+        # far right so it is never triggered by mistake while rotating.
+        self.canvas_toolbar = QFrame()
+        self.canvas_toolbar.setObjectName("canvasToolbar")
+        self.canvas_toolbar.setFixedHeight(42)
+        canvas_toolbar_layout = QHBoxLayout(self.canvas_toolbar)
+        canvas_toolbar_layout.setContentsMargins(6, 4, 6, 4)
+        canvas_toolbar_layout.setSpacing(6)
+        canvas_toolbar_layout.addWidget(self.photo_rotation_control)
+        canvas_toolbar_layout.addWidget(self._toolbar_divider())
+        canvas_toolbar_layout.addWidget(self.crop_orientation_control)
+        canvas_toolbar_layout.addWidget(self._toolbar_divider())
+        canvas_toolbar_layout.addWidget(self.reset_crop_button)
+
+        self.canvas_hint_label = QLabel("拖动调整 · 滚轮缩放 · 方向键微调")
+        self.canvas_hint_label.setObjectName("canvasHint")
+        self.canvas_hint_label.setVisible(False)
+
+        canvas_footer = QWidget()
+        canvas_footer_layout = QGridLayout(canvas_footer)
+        canvas_footer_layout.setContentsMargins(4, 0, 4, 0)
+        canvas_footer_layout.setHorizontalSpacing(12)
+        canvas_footer_layout.setColumnStretch(0, 1)
+        canvas_footer_layout.setColumnStretch(1, 0)
+        canvas_footer_layout.setColumnStretch(2, 1)
+        canvas_footer_layout.addWidget(
+            self.canvas_hint_label,
+            0,
+            0,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
+        canvas_footer_layout.addWidget(
+            self.canvas_toolbar,
+            0,
+            1,
+            Qt.AlignmentFlag.AlignCenter,
+        )
+        canvas_footer_layout.addWidget(
+            self.clear_photo_button,
+            0,
+            2,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
+
+        self.original_card = QFrame()
+        self.original_card.setObjectName("canvasWorkspace")
+        canvas_layout = QVBoxLayout(self.original_card)
+        canvas_layout.setContentsMargins(16, 14, 16, 14)
+        canvas_layout.setSpacing(10)
+        canvas_layout.addWidget(self.crop_view, 1)
+        canvas_layout.addWidget(canvas_footer)
+
+        # -- Right Column: Unified Inspector (Preview + Parameters) ----------
+        self.inspector_panel = QFrame()
+        self.inspector_panel.setObjectName("inspectorPanel")
+        self.inspector_panel.setMinimumWidth(316)
+        self.inspector_panel.setMaximumWidth(440)
+        self.parameters_panel = self.inspector_panel
+        self.right_column = self.inspector_panel
+
+        inspector_layout = QVBoxLayout(self.inspector_panel)
+        inspector_layout.setContentsMargins(16, 14, 16, 14)
+        inspector_layout.setSpacing(10)
+
+        # 1) Live Output Preview (6-inch 4R sheet / single photo tabs + pill)
+        self.preview_mode_control = LiquidGlassSegmentedControl()
+        self.preview_mode_control.setObjectName("previewModeSelector")
+        self.preview_mode_control.setProperty("segmentedControl", True)
+        self.preview_mode_control.setAccessibleName("预览视图切换")
+        self.preview_mode_control.setFixedWidth(164)
+        self.preview_mode_control.setFixedHeight(32)
+        preview_mode_layout = QHBoxLayout(self.preview_mode_control)
+        preview_mode_layout.setContentsMargins(2, 2, 2, 2)
+        preview_mode_layout.setSpacing(0)
+
+        self.preview_mode_group = QButtonGroup(self)
+        self.sheet_tab_radio = SegmentRadioButton("6 寸相纸")
+        self.sheet_tab_radio.setAccessibleName("预览 6 寸相纸排版")
+        self.single_tab_radio = SegmentRadioButton("成品单张")
+        self.single_tab_radio.setAccessibleName("预览成品单张证件照")
+        for radio in (self.sheet_tab_radio, self.single_tab_radio):
+            self.preview_mode_group.addButton(radio)
+            preview_mode_layout.addWidget(radio, 1)
+        self.sheet_tab_radio.setChecked(True)
+        self.preview_mode_control.set_buttons(
+            (self.sheet_tab_radio, self.single_tab_radio)
+        )
 
         self.count_label = QLabel(EMPTY_COUNT_TEXT)
         self.count_label.setObjectName("countBadge")
         self.count_label.setAccessibleName("排版张数")
-        self.count_label.setVisible(False)
-        self.count_number_label = QLabel("—")
-        self.count_number_label.setObjectName("countNumber")
-        self.count_number_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.count_number_label.setAccessibleName("排版张数数字")
-        self.count_number_label.setProperty("wide", False)
-        self.count_number_label.setProperty("empty", True)
-        self.count_unit_label = QLabel("张")
-        self.count_unit_label.setObjectName("countUnit")
-        self.count_unit_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.count_label.setProperty("empty", True)
 
-        count_display = QWidget()
-        count_display.setObjectName("countDisplay")
-        count_display.setFixedWidth(76)
-        count_layout = QVBoxLayout(count_display)
-        count_layout.setContentsMargins(0, 0, 0, 0)
-        count_layout.setSpacing(0)
-        count_layout.addStretch(1)
-        count_layout.addWidget(self.count_number_label)
-        count_layout.addWidget(self.count_unit_label)
-        count_layout.addStretch(1)
-        count_layout.addWidget(self.count_label)
-
-        sheet_content = QFrame()
-        sheet_content.setObjectName("sheetContent")
-        sheet_layout = QHBoxLayout(sheet_content)
-        sheet_layout.setContentsMargins(12, 12, 12, 12)
-        sheet_layout.setSpacing(12)
-        sheet_layout.addWidget(self.sheet_preview, 1)
-        sheet_layout.addWidget(count_display)
-
-        self.original_card = self._preview_panel(
-            "裁剪区域",
-            "拖动、滚轮或方向键微调",
-            self.original_preview,
-            crop_header_actions,
+        preview_header = QHBoxLayout()
+        preview_header.setContentsMargins(0, 0, 0, 0)
+        preview_header.setSpacing(8)
+        preview_header.addWidget(self.preview_mode_control)
+        preview_header.addStretch(1)
+        preview_header.addWidget(
+            self.count_label, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        self.crop_card = self._preview_panel(
-            "成品单张",
-            "裁剪与换底结果",
-            self.crop_preview,
-        )
-        self.sheet_card = self._preview_panel(
-            "6 寸相纸",
-            "102 × 152 mm",
-            sheet_content,
-        )
+        inspector_layout.addLayout(preview_header)
 
-        self.right_column = QWidget()
-        self.right_column.setObjectName("rightColumn")
-        right_layout = QVBoxLayout(self.right_column)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(8)
-        right_layout.addWidget(self.crop_card, 1)
-        right_layout.addWidget(self.sheet_card, 1)
+        self.crop_preview = ImagePreview("等待裁剪结果", "裁剪和换底预览")
+        self.sheet_preview = ImagePreview("等待生成 6 寸相纸", "相纸排版预览")
+        self.sheet_preview.setObjectName("paperPreview")
+        paper_shadow = QGraphicsDropShadowEffect(self.sheet_preview)
+        paper_shadow.setBlurRadius(18)
+        paper_shadow.setOffset(0, 3)
+        paper_shadow.setColor(QColor(0, 0, 0, 115))
+        self.sheet_preview.setGraphicsEffect(paper_shadow)
 
-        self.preview_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.preview_splitter.setChildrenCollapsible(False)
-        self.preview_splitter.setHandleWidth(8)
-        self.preview_splitter.addWidget(self.parameters_panel)
-        self.preview_splitter.addWidget(self.original_card)
-        self.preview_splitter.addWidget(self.right_column)
-        self.preview_splitter.setStretchFactor(0, 0)
-        self.preview_splitter.setStretchFactor(1, 115)
-        self.preview_splitter.setStretchFactor(2, 100)
-        self.preview_splitter.setSizes([220, 529, 460])
-        root.addWidget(self.preview_splitter, 1)
+        self.preview_well = QFrame()
+        self.preview_well.setObjectName("previewWell")
+        self.preview_well.setMinimumHeight(110)
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.addWidget(self.sheet_preview)
+        self.preview_stack.addWidget(self.crop_preview)
+        preview_well_layout = QVBoxLayout(self.preview_well)
+        preview_well_layout.setContentsMargins(10, 10, 10, 10)
+        preview_well_layout.setSpacing(0)
+        preview_well_layout.addWidget(self.preview_stack, 1)
+        inspector_layout.addWidget(self.preview_well, 1)
+
+        self.preview_meta_label = QLabel("102 × 152 mm (4R)")
+        self.preview_meta_label.setObjectName("previewMeta")
+        self.preview_meta_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        inspector_layout.addWidget(self.preview_meta_label)
+
+        inspector_layout.addWidget(self._panel_divider())
+
+        # 2) Spec & Background Controls
+        spec_header = QHBoxLayout()
+        spec_header.setContentsMargins(0, 0, 0, 0)
+        spec_header.setSpacing(6)
+        spec_header.addWidget(self._field_label("规格"))
+        spec_header.addStretch(1)
+        self.spec_dim_label = QLabel("")
+        self.spec_dim_label.setObjectName("fieldMeta")
+        spec_header.addWidget(self.spec_dim_label)
+        inspector_layout.addLayout(spec_header)
+
+        self.spec_combo = QComboBox()
+        self.spec_combo.addItems(self.specs)
+        self.spec_combo.addItem(CUSTOM_SPEC_LABEL)
+        self.spec_combo.addItem(CUSTOM_PIXEL_SPEC_LABEL)
+        self.spec_combo.setAccessibleName("证件照规格")
+        inspector_layout.addWidget(self.spec_combo)
+
+        (
+            self.custom_size_row,
+            self.custom_width_spin,
+            self.custom_height_spin,
+        ) = self._custom_size_fields(
+            "自定义证件照尺寸", "自定义宽度", "自定义高度", "mm"
+        )
+        inspector_layout.addWidget(self.custom_size_row)
+        (
+            self.custom_pixel_row,
+            self.custom_pixel_width_spin,
+            self.custom_pixel_height_spin,
+        ) = self._custom_size_fields(
+            "自定义证件照像素", "自定义像素宽度", "自定义像素高度", "px"
+        )
+        inspector_layout.addWidget(self.custom_pixel_row)
+
+        background_header = QHBoxLayout()
+        background_header.setContentsMargins(0, 2, 0, 0)
+        background_header.setSpacing(6)
+        background_header.addWidget(self._field_label("底色"))
+        background_header.addStretch(1)
+        self.background_hint_label = QLabel("")
+        self.background_hint_label.setObjectName("fieldMeta")
+        background_header.addWidget(self.background_hint_label)
+        inspector_layout.addLayout(background_header)
+
+        self.background_group = QButtonGroup(self)
+        self.original_background_radio = SegmentRadioButton("原底")
+        self.original_background_radio.setAccessibleName(ORIGINAL_BACKGROUND)
+        self.white_background_radio = SegmentRadioButton(
+            "白", swatch_color="#FFFFFF"
+        )
+        self.white_background_radio.setAccessibleName("白底")
+        self.blue_background_radio = SegmentRadioButton(
+            "蓝", swatch_color="#438EDB"
+        )
+        self.blue_background_radio.setAccessibleName("蓝底")
+        self.red_background_radio = SegmentRadioButton(
+            "红", swatch_color="#FF0000"
+        )
+        self.red_background_radio.setAccessibleName("红底")
+        background_radios = (
+            (self.original_background_radio, "backgroundOriginal"),
+            (self.white_background_radio, "backgroundWhite"),
+            (self.blue_background_radio, "backgroundBlue"),
+            (self.red_background_radio, "backgroundRed"),
+        )
+        for radio, object_name in background_radios:
+            radio.setObjectName(object_name)
+            radio.setProperty("segment", True)
+            self.background_group.addButton(radio)
+        self.original_background_radio.setChecked(True)
+
+        self.background_selector = LiquidGlassSegmentedControl()
+        self.background_selector.setObjectName("backgroundSelector")
+        self.background_selector.setProperty("segmentedControl", True)
+        self.background_selector.setFixedHeight(34)
+        background_layout = QHBoxLayout(self.background_selector)
+        background_layout.setContentsMargins(2, 2, 2, 2)
+        background_layout.setSpacing(0)
+        for radio, _ in background_radios:
+            background_layout.addWidget(radio, 1)
+        self.background_selector.set_buttons(
+            [radio for radio, _ in background_radios]
+        )
+        inspector_layout.addWidget(self.background_selector)
+
+        # Above: what the photo is.  Below: how it is laid out on the 4R sheet.
+        self.parameter_group_divider = self._panel_divider()
+        inspector_layout.addWidget(self.parameter_group_divider)
+
+        # 3) Compact 2-column Sheet Layout Controls
+        spacing_grid = QHBoxLayout()
+        spacing_grid.setContentsMargins(0, 0, 0, 0)
+        spacing_grid.setSpacing(10)
+
+        gap_col = QVBoxLayout()
+        gap_col.setContentsMargins(0, 0, 0, 0)
+        gap_col.setSpacing(4)
+        gap_col.addWidget(self._field_label("间距 (mm)"))
+        self.gap_spin = SpacingSpinBox("照片间距", "恢复默认间距")
+        gap_col.addWidget(self.gap_spin)
+
+        margin_col = QVBoxLayout()
+        margin_col.setContentsMargins(0, 0, 0, 0)
+        margin_col.setSpacing(4)
+        margin_col.addWidget(self._field_label("边距 (mm)"))
+        self.margin_spin = SpacingSpinBox("相纸边距", "恢复默认边距")
+        margin_col.addWidget(self.margin_spin)
+
+        spacing_grid.addLayout(gap_col, 1)
+        spacing_grid.addLayout(margin_col, 1)
+        inspector_layout.addLayout(spacing_grid)
+
+        self.cut_lines_check = QCheckBox("显示裁剪线")
+        self.cut_lines_check.setChecked(False)
+        self.cut_lines_check.setAccessibleName("显示裁剪线")
+        inspector_layout.addWidget(self.cut_lines_check)
 
         self.warning_label = QLabel("")
         self.warning_label.setObjectName("warningLabel")
@@ -1127,25 +1195,38 @@ class MainWindow(QMainWindow):
         self.warning_label.setVisible(False)
         self.warning_label.setAccessibleName("换底提示")
         self.warning_label.setProperty("severity", "")
-        root.addWidget(self.warning_label)
+        inspector_layout.addWidget(self.warning_label)
 
+        # -- Two-Column Splitter ---------------------------------------------
+        self.preview_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.preview_splitter.setChildrenCollapsible(False)
+        self.preview_splitter.setHandleWidth(4)
+        self.preview_splitter.addWidget(self.original_card)
+        self.preview_splitter.addWidget(self.inspector_panel)
+        self.preview_splitter.setStretchFactor(0, 1)
+        self.preview_splitter.setStretchFactor(1, 0)
+        self.preview_splitter.setSizes([852, 344])
+        root.addWidget(self.preview_splitter, 1)
+
+        # -- Slim Status Bar -------------------------------------------------
         self.status_bar = QFrame()
         self.status_bar.setObjectName("statusBar")
         self.status_bar.setFixedHeight(28)
         status_layout = QHBoxLayout(self.status_bar)
-        status_layout.setContentsMargins(4, 0, 4, 0)
+        status_layout.setContentsMargins(16, 0, 16, 0)
         status_layout.setSpacing(12)
 
         self.status_label = QLabel("请先导入一张照片")
         self.status_label.setObjectName("statusLabel")
         self.status_label.setWordWrap(False)
         self.status_label.setAccessibleName("处理状态")
+        self.status_label.setProperty("hasWarning", False)
         status_layout.addWidget(self.status_label, 1)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedWidth(160)
+        self.progress_bar.setFixedWidth(140)
         self.progress_bar.setAccessibleName("抠图进度")
         self.progress_bar.setVisible(False)
         status_layout.addWidget(self.progress_bar)
@@ -1154,36 +1235,17 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.app_shell)
 
     @staticmethod
-    def _preview_panel(
-        title: str,
-        subtitle: str,
-        preview: QWidget,
-        header_widget: QWidget | None = None,
-    ) -> QFrame:
-        panel = QFrame()
-        panel.setProperty("card", True)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 10, 12, 12)
-        layout.setSpacing(8)
+    def _panel_divider() -> QFrame:
+        divider = QFrame()
+        divider.setObjectName("panelDivider")
+        return divider
 
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        title_layout = QVBoxLayout()
-        title_layout.setContentsMargins(0, 0, 0, 0)
-        title_layout.setSpacing(0)
-        heading = QLabel(title)
-        heading.setObjectName("cardTitle")
-        description = QLabel(subtitle)
-        description.setObjectName("cardSubtitle")
-        title_layout.addWidget(heading)
-        title_layout.addWidget(description)
-        header.addLayout(title_layout)
-        header.addStretch(1)
-        if header_widget is not None:
-            header.addWidget(header_widget)
-        layout.addLayout(header)
-        layout.addWidget(preview, 1)
-        return panel
+    @staticmethod
+    def _toolbar_divider() -> QFrame:
+        divider = QFrame()
+        divider.setObjectName("toolbarDivider")
+        divider.setFrameShape(QFrame.Shape.VLine)
+        return divider
 
     @staticmethod
     def _field_label(text: str) -> QLabel:
@@ -1198,41 +1260,40 @@ class MainWindow(QMainWindow):
         height_name: str,
         unit: str,
     ) -> tuple[QWidget, CustomSizeSpinBox, CustomSizeSpinBox]:
-        """Build a hidden width × height entry block in ``unit``."""
+        """Build a compact horizontal width × height entry row in ``unit``."""
         row = QWidget()
         row.setAccessibleName(accessible_name)
-        row_layout = QVBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(3)
+        grid = QGridLayout(row)
+        grid.setContentsMargins(0, 2, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 0)
+        grid.setColumnStretch(2, 1)
 
-        spinboxes = []
-        for index, (label, name) in enumerate(
-            (("宽", width_name), ("高", height_name))
-        ):
-            if index:
-                separator = QLabel("×")
-                separator.setAccessibleName("宽高分隔符")
-                separator.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                row_layout.addWidget(separator)
-            field_row = QHBoxLayout()
-            field_row.setContentsMargins(0, 0, 0, 0)
-            field_row.setSpacing(8)
-            field_row.addWidget(self._field_label(label))
-            spinbox = CustomSizeSpinBox(name, unit)
-            field_row.addWidget(spinbox, 1)
-            field_row.addWidget(self._field_label(unit))
-            row_layout.addLayout(field_row)
-            spinboxes.append(spinbox)
+        width_spin = CustomSizeSpinBox(width_name, unit)
+        height_spin = CustomSizeSpinBox(height_name, unit)
+        separator = QLabel("×")
+        separator.setObjectName("fieldLabel")
+        separator.setAccessibleName("宽高分隔符")
+        separator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        grid.addWidget(self._field_label(f"宽 ({unit})"), 0, 0)
+        grid.addWidget(self._field_label(f"高 ({unit})"), 0, 2)
+        grid.addWidget(width_spin, 1, 0)
+        grid.addWidget(separator, 1, 1, Qt.AlignmentFlag.AlignCenter)
+        grid.addWidget(height_spin, 1, 2)
 
         row.setVisible(False)
-        return row, spinboxes[0], spinboxes[1]
+        return row, width_spin, height_spin
 
     @staticmethod
     def _history_button(icon: str, accessible_name: str) -> QPushButton:
         button = QPushButton("")
         button.setProperty("variant", "quiet")
+        button.setProperty("iconOnly", True)
         button.setIcon(control_icon(icon))
-        button.setIconSize(QSize(16, 16))
+        button.setIconSize(QSize(15, 15))
         button.setAccessibleName(accessible_name)
         button.setFixedSize(32, 32)
         # Taking focus would pull it off the crop view, whose arrow keys are
@@ -1295,6 +1356,9 @@ class MainWindow(QMainWindow):
         self.landscape_crop_radio.toggled.connect(
             self._on_crop_orientation_toggled
         )
+        self.sheet_tab_radio.toggled.connect(self._on_preview_tab_toggled)
+        self.single_tab_radio.toggled.connect(self._on_preview_tab_toggled)
+        self.preview_stack.currentChanged.connect(self._on_preview_page_changed)
         self.crop_view.cropBoxChanged.connect(self._on_crop_box_changed)
         self.crop_view.interactionFinished.connect(
             self._on_crop_interaction_finished
@@ -1663,6 +1727,7 @@ class MainWindow(QMainWindow):
         self.reset_crop_button.setEnabled(False)
         self._clear_processed_previews()
         self._set_matting_progress(False)
+        self._set_style_property(self.status_label, "hasWarning", False)
         self.status_label.setText(status_text)
 
     def _set_rotation_controls_enabled(self, enabled: bool) -> None:
@@ -1673,9 +1738,9 @@ class MainWindow(QMainWindow):
             self.rotate_right_action,
         ):
             control.setEnabled(enabled)
-        self.clear_photo_button.setEnabled(
-            self._original_source_image is not None
-        )
+        has_photo = self._original_source_image is not None
+        self.clear_photo_button.setEnabled(has_photo)
+        self.canvas_hint_label.setVisible(has_photo)
         self._refresh_crop_orientation_controls()
 
     def _refresh_crop_orientation_controls(self) -> None:
@@ -1771,6 +1836,7 @@ class MainWindow(QMainWindow):
             return
         self._sync_custom_size_rows()
         self._refresh_crop_orientation_controls()
+        self._refresh_spec_meta()
         self._refresh_warning_banner()
         if self.source_image is not None:
             if self._face_detection is not None:
@@ -1780,6 +1846,8 @@ class MainWindow(QMainWindow):
             else:
                 self._refresh_crop(layout_resample=Image.Resampling.BOX)
             self._layout_refine_timer.start()
+        else:
+            self._refresh_preview_meta()
         self._record_edit("规格")
 
     def _sync_custom_size_rows(self) -> None:
@@ -1857,11 +1925,14 @@ class MainWindow(QMainWindow):
             return
 
         setattr(self, value_attribute, committed_value)
+        self._refresh_spec_meta()
         if self._is_custom_spec() and self.source_image is not None:
             if self._face_detection is not None:
                 self._refresh_current_detection()
             else:
                 self._refresh_crop()
+        else:
+            self._refresh_preview_meta()
         self._record_edit("自定义尺寸")
 
     @staticmethod
@@ -2193,7 +2264,9 @@ class MainWindow(QMainWindow):
             self._restoring_history = False
 
         self._update_background_warning()
+        self._refresh_spec_meta()
         if state.source is None:
+            self._refresh_preview_meta()
             return
         if recrop:
             if state.detection is None:
@@ -2333,10 +2406,13 @@ class MainWindow(QMainWindow):
             self._background_note = (
                 "白底照片换蓝/红底会在发丝处留白边，建议直接用对应背景色重拍"
             )
+            self.background_hint_label.setText("实验功能")
         elif background == "白":
             self._background_note = "换底是实验功能，效果取决于原图背景。"
+            self.background_hint_label.setText("实验功能")
         else:
             self._background_note = ""
+            self.background_hint_label.setText("")
         self._refresh_warning_banner()
 
     def _refresh_warning_banner(self) -> None:
@@ -2471,10 +2547,12 @@ class MainWindow(QMainWindow):
         self._pending_matting = None
 
     def _set_status(self, message: str) -> None:
+        has_warning = bool(self._crop_mode_note or self._crop_warning)
         if self._crop_mode_note:
             message = f"{message}；{self._crop_mode_note}"
         if self._crop_warning:
             message = f"{message}；{self._crop_warning}"
+        self._set_style_property(self.status_label, "hasWarning", has_warning)
         self.status_label.setText(message)
 
     def _set_matting_progress(self, active: bool) -> None:
@@ -2525,6 +2603,7 @@ class MainWindow(QMainWindow):
             self._sheet_preview_is_fast = False
             self.sheet_preview.clear_image("当前参数无法排入相纸")
             self._set_count(0)
+            self._refresh_preview_meta()
             self._refresh_output_actions_enabled()
             self._refresh_warning_banner()
             return
@@ -2547,7 +2626,72 @@ class MainWindow(QMainWindow):
         self.sheet_preview.set_image(self.sheet_image)
         self._sheet_preview_is_fast = resample != Image.Resampling.LANCZOS
         self._set_count(layout.count)
+        self._refresh_preview_meta()
         self._refresh_output_actions_enabled()
+
+    def _on_preview_tab_toggled(self, checked: bool) -> None:
+        if not checked:
+            return
+        index = 1 if self.single_tab_radio.isChecked() else 0
+        self.preview_stack.setCurrentIndex(index)
+        self._refresh_preview_meta()
+
+    def _on_preview_page_changed(self, index: int) -> None:
+        widget = self.preview_stack.widget(index)
+        if isinstance(widget, ImagePreview):
+            widget._fit_pixmap()
+        self._refresh_preview_meta()
+
+    def _refresh_spec_meta(self) -> None:
+        if self._is_custom_pixel_spec():
+            if self._custom_width_px and self._custom_height_px:
+                self.spec_dim_label.setText(
+                    f"{self._custom_width_px} × {self._custom_height_px} px"
+                )
+            else:
+                self.spec_dim_label.setText("自定义 px")
+            return
+        if self._is_custom_spec():
+            if self._custom_width_mm and self._custom_height_mm:
+                self.spec_dim_label.setText(
+                    f"{self._custom_width_mm:g} × {self._custom_height_mm:g} mm"
+                )
+            else:
+                self.spec_dim_label.setText("自定义 mm")
+            return
+        spec = self.specs.get(self.spec_combo.currentText())
+        if spec is None:
+            self.spec_dim_label.setText("")
+            return
+        self.spec_dim_label.setText(
+            f"{spec['width_mm']} × {spec['height_mm']} mm"
+        )
+
+    def _refresh_preview_meta(self) -> None:
+        if self.preview_stack.currentIndex() == 1:
+            target = self._current_target_size()
+            if target is None:
+                self.preview_meta_label.setText("单张成品预览")
+                return
+            if self._is_custom_pixel_spec():
+                self.preview_meta_label.setText(
+                    f"{self._custom_width_px} × {self._custom_height_px} px"
+                )
+                return
+            self.preview_meta_label.setText(
+                f"{target.width_mm:g} × {target.height_mm:g} mm · "
+                f"{mm_to_px(target.width_mm)} × {mm_to_px(target.height_mm)} px"
+            )
+            return
+
+        if self.sheet_layout is None:
+            self.preview_meta_label.setText("102 × 152 mm (4R)")
+            return
+        orientation = "横向" if self.sheet_layout.paper_rotated else "竖向"
+        self.preview_meta_label.setText(
+            f"102 × 152 mm · "
+            f"{self.sheet_layout.columns}列×{self.sheet_layout.rows}行 {orientation}"
+        )
 
     def _refresh_output_actions_enabled(self) -> None:
         photo_enabled = self.finished_photo is not None
@@ -2563,7 +2707,7 @@ class MainWindow(QMainWindow):
         self.export_menu_action.setEnabled(photo_enabled or sheet_enabled)
         self.print_button.setEnabled(sheet_enabled)
         self.print_action.setEnabled(sheet_enabled)
-        # One gold button at a time, on the next step: import while there is
+        # One primary button at a time, on the next step: import while there is
         # no photo, print once there is a sheet to print.
         self._set_style_property(
             self.import_button,
@@ -2579,16 +2723,10 @@ class MainWindow(QMainWindow):
     def _set_count(self, count: int | None) -> None:
         if count is None:
             self.count_label.setText(EMPTY_COUNT_TEXT)
-            self._set_count_number("—")
+            self._set_style_property(self.count_label, "empty", True)
             return
         self.count_label.setText(f"共 {count} 张")
-        self._set_count_number(str(count))
-
-    def _set_count_number(self, text: str) -> None:
-        """Shrink the digits once they no longer fit the counter column."""
-        self.count_number_label.setText(text)
-        self._set_style_property(self.count_number_label, "wide", len(text) > 2)
-        self._set_style_property(self.count_number_label, "empty", text == "—")
+        self._set_style_property(self.count_label, "empty", False)
 
     @staticmethod
     def _set_style_property(widget: QWidget, name: str, value: object) -> None:
@@ -2618,6 +2756,7 @@ class MainWindow(QMainWindow):
         self.crop_preview.clear_image("等待自动裁剪")
         self.sheet_preview.clear_image("等待生成相纸排版")
         self._set_count(None)
+        self._refresh_preview_meta()
         self._refresh_output_actions_enabled()
         self._refresh_warning_banner()
 

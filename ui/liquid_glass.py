@@ -122,17 +122,17 @@ def _paint_rim(painter: QPainter, rect: QRectF, peak_alpha: float) -> None:
 
 
 def paint_flat_pill(painter: QPainter, rect: QRectF, opacity: float) -> None:
-    """Paint the resting thumb: a plain light capsule under the labels."""
+    """Paint the resting thumb: a crisp elevated capsule inside the track."""
     if opacity <= 0.0:
         return
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setOpacity(opacity)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.fillPath(_capsule(rect), QColor(255, 255, 255, 30))
-    painter.setPen(QPen(QColor(255, 255, 255, 22), 0.8))
+    painter.fillPath(_capsule(rect), QColor(COLORS["thumb"]))
+    painter.setPen(QPen(QColor(255, 255, 255, 24), 0.8))
     painter.drawPath(_capsule(rect.adjusted(0.4, 0.4, -0.4, -0.4)))
-    _paint_rim(painter, rect.adjusted(0.6, 0.6, -0.6, -0.6), 40)
+    _paint_rim(painter, rect.adjusted(0.6, 0.6, -0.6, -0.6), 44)
     painter.restore()
 
 
@@ -299,9 +299,9 @@ class LiquidGlassSegmentedControl(QFrame):
         self._lift_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._lift_animation.valueChanged.connect(self._on_lift_frame)
 
-        # What the glass sits on.  Both controls live on cards; set this if
-        # one is ever placed on another surface.
-        self.backdrop_color = QColor(COLORS["surface"])
+        # Segments sit inside a recessed darkroom track so options read as one
+        # grounded group instead of loose labels floating on the panel.
+        self.backdrop_color = QColor(COLORS["track"])
         self._lens = _GlassLens(self)
 
     def set_buttons(self, buttons: Sequence[QAbstractButton]) -> None:
@@ -396,9 +396,16 @@ class LiquidGlassSegmentedControl(QFrame):
         if not self.isEnabled():
             painter.setOpacity(0.45)
 
-        # No track at all, as in Apple's controls: only the thumb shows, and
-        # at rest it is the flat pill under the labels.  The lens overlay
-        # takes over while the thumb is held or travelling.
+        track_rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if track_rect.width() > 0 and track_rect.height() > 0:
+            track_path = _capsule(track_rect)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.fillPath(track_path, self.backdrop_color)
+            painter.setPen(QPen(QColor(COLORS["card_border"]), 1.0))
+            painter.drawPath(track_path)
+
+        # At rest the thumb is an elevated capsule under the labels; the lens
+        # overlay takes over while held, dragged, or travelling.
         if self._buttons and self._checked_index() >= 0:
             fade = min(1.0, self.glassiness * 2.5) if self.isEnabled() else 0.0
             paint_flat_pill(painter, self.thumb_rect(), 1.0 - fade)

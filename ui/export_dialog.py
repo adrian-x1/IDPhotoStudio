@@ -13,8 +13,10 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QSlider,
     QStackedWidget,
     QVBoxLayout,
@@ -66,22 +68,39 @@ class AdvancedExportDialog(QDialog):
         self.setMinimumWidth(430)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 20, 20, 16)
+        root.setContentsMargins(20, 18, 20, 16)
         root.setSpacing(14)
 
+        header_box = QVBoxLayout()
+        header_box.setContentsMargins(0, 0, 0, 0)
+        header_box.setSpacing(2)
         title = QLabel("高级导出")
         title.setObjectName("dialogTitle")
-        root.addWidget(title)
+        subtitle = QLabel("调整单张电子照的格式、压缩质量与导出分辨率")
+        subtitle.setObjectName("dialogSubtitle")
+        header_box.addWidget(title)
+        header_box.addWidget(subtitle)
+        root.addLayout(header_box)
+
+        top_divider = QFrame()
+        top_divider.setObjectName("panelDivider")
+        root.addWidget(top_divider)
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(18)
         form.setVerticalSpacing(10)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        )
 
         self.format_combo = QComboBox()
         self.format_combo.setAccessibleName("导出格式")
         self.format_combo.addItems(("JPG", "PNG", "PDF"))
+        self.format_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         form.addRow("格式", self.format_combo)
 
         self.quality_stack = QStackedWidget()
@@ -136,6 +155,9 @@ class AdvancedExportDialog(QDialog):
         for dpi in SUPPORTED_DPI:
             self.dpi_combo.addItem(str(dpi), dpi)
         self.dpi_combo.setCurrentIndex(self.dpi_combo.findData(300))
+        self.dpi_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         form.addRow("DPI", self.dpi_combo)
 
         self.estimate_value_label = QLabel("正在估算…")
@@ -160,6 +182,10 @@ class AdvancedExportDialog(QDialog):
                 "DPI 不可调整。"
             )
         root.addWidget(self.dpi_note)
+
+        bottom_divider = QFrame()
+        bottom_divider.setObjectName("panelDivider")
+        root.addWidget(bottom_divider)
 
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel
