@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
+    QByteArray,
     QEvent,
     QMimeData,
     QPointF,
@@ -111,6 +112,13 @@ from ui.crop_view import CropView, _pil_to_qpixmap
 from ui.edit_history import EditCommand, EditState
 from ui.export_dialog import AdvancedExportDialog
 from ui.liquid_glass import LiquidGlassSegmentedControl
+from ui.macos_titlebar import (
+    MACOS_HEADER_HEIGHT,
+    MACOS_TRAFFIC_LIGHT_INSET,
+    handle_titlebar_press,
+    prepare_unified_titlebar,
+    style_unified_titlebar,
+)
 from ui.matting_worker import MattingWorker
 from ui.printing import PrintOutcome, no_printer_message, print_sheet
 from ui.theme import (
@@ -1314,6 +1322,8 @@ class MainWindow(QMainWindow):
                 application.applicationStateChanged.connect(
                     self._restore_hidden_window
                 )
+        self._titlebar_ready = False
+        self._unified_titlebar = prepare_unified_titlebar(self)
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
         self.setMinimumSize(1020, 660)
@@ -1401,6 +1411,10 @@ class MainWindow(QMainWindow):
         self.app_shell = QWidget(self)
         self.app_shell.setObjectName("appShell")
         self.app_shell.setProperty("dragActive", False)
+        if self._unified_titlebar:
+            self.app_shell.setAttribute(
+                Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False
+            )
         root = QVBoxLayout(self.app_shell)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -1408,13 +1422,17 @@ class MainWindow(QMainWindow):
         # -- Unified Top Bar -------------------------------------------------
         self.header_panel = QFrame()
         self.header_panel.setObjectName("headerPanel")
-        self.header_panel.setFixedHeight(48)
         header_layout = QHBoxLayout(self.header_panel)
-        header_layout.setContentsMargins(16, 0, 16, 0)
         header_layout.setSpacing(8)
-
-        self.app_emblem = StudioEmblem()
-        header_layout.addWidget(self.app_emblem, 0, Qt.AlignmentFlag.AlignVCenter)
+        if self._unified_titlebar:
+            self.header_panel.setFixedHeight(MACOS_HEADER_HEIGHT)
+            # Balance the one-pixel lower border around the native controls.
+            header_layout.setContentsMargins(MACOS_TRAFFIC_LIGHT_INSET, 1, 16, 0)
+        else:
+            self.header_panel.setFixedHeight(48)
+            header_layout.setContentsMargins(16, 0, 16, 0)
+            self.app_emblem = StudioEmblem()
+            header_layout.addWidget(self.app_emblem, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addStretch(1)
 
         self.undo_button = self._history_button("undo", "撤销")
@@ -3560,6 +3578,17 @@ class MainWindow(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._unified_titlebar and not self._titlebar_ready:
+            self._titlebar_ready = style_unified_titlebar(self)
+
+    def nativeEvent(self, event_type: QByteArray, message: int) -> object:
+        # Cocoa provides the original NSEvent before queuing Qt mouse events.
+        if self._titlebar_ready and handle_titlebar_press(int(message), self.header_panel):
+            return True, 0
+        return super().nativeEvent(event_type, message)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.hide_on_close:

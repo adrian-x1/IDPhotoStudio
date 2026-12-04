@@ -1,3 +1,4 @@
+from ctypes import c_bool, c_double, c_float, c_long, c_ulong, c_void_p
 import os
 import re
 from dataclasses import replace
@@ -27,7 +28,7 @@ from PySide6.QtGui import (
     QDropEvent,
     QKeySequence,
 )
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -62,6 +63,8 @@ from core.layout import (
 )
 from core.metrics import POSE_WARNING_THRESHOLD_DEGREES
 from core.units import px_to_mm
+from ui.macos_titlebar import MACOS_HEADER_HEIGHT, MACOS_TRAFFIC_LIGHT_INSET
+from ui.macos_titlebar import _msg, _NSPoint, _objc
 from ui.main_window import (
     APP_NAME,
     SegmentRadioButton,
@@ -2437,7 +2440,6 @@ class MainWindowTests(unittest.TestCase):
     def test_header_contains_restructured_export_menu_actions(self) -> None:
         header = getattr(self.window, "header_panel", None)
         self.assertIsNotNone(header)
-        self.assertEqual(header.height(), 48)
         self.assertEqual(header.layout().spacing(), 8)
         self.assertFalse(hasattr(self.window, "header_separator"))
         for removed_name in (
@@ -2447,26 +2449,30 @@ class MainWindowTests(unittest.TestCase):
         ):
             self.assertFalse(hasattr(self.window, removed_name))
         emblem = header.findChild(StudioEmblem, "appEmblem")
-        self.assertIsNotNone(emblem)
-        self.assertIs(emblem, self.window.app_emblem)
-        self.assertEqual(emblem.size(), QSize(StudioEmblem.WIDGET_SIZE, StudioEmblem.WIDGET_SIZE))
-        self.assertEqual(emblem.accessibleName(), APP_NAME)
-        self.assertEqual(emblem.toolTip(), APP_NAME)
         self.assertIsNone(header.findChild(QLabel, "appTitle"))
         self.assertIsNone(header.findChild(QLabel, "appSubtitle"))
         self.assertEqual(self.window.windowTitle(), APP_NAME)
-        rendered_emblem = emblem.grab().toImage()
-        self.assertFalse(rendered_emblem.isNull())
-        self.assertGreater(
-            len(
-                {
-                    rendered_emblem.pixelColor(x, y).rgba()
-                    for x in range(0, rendered_emblem.width(), 4)
-                    for y in range(0, rendered_emblem.height(), 4)
-                }
-            ),
-            4,
-        )
+        if QApplication.platformName() != "cocoa":
+            self.assertEqual(header.height(), 48)
+            self.assertIsNotNone(emblem)
+            self.assertIs(emblem, self.window.app_emblem)
+            self.assertEqual(
+                emblem.size(), QSize(StudioEmblem.WIDGET_SIZE, StudioEmblem.WIDGET_SIZE)
+            )
+            self.assertEqual(emblem.accessibleName(), APP_NAME)
+            self.assertEqual(emblem.toolTip(), APP_NAME)
+            rendered_emblem = emblem.grab().toImage()
+            self.assertFalse(rendered_emblem.isNull())
+            self.assertGreater(
+                len(
+                    {
+                        rendered_emblem.pixelColor(x, y).rgba()
+                        for x in range(0, rendered_emblem.width(), 4)
+                        for y in range(0, rendered_emblem.height(), 4)
+                    }
+                ),
+                4,
+            )
 
         header_widgets = [
             header.layout().itemAt(index).widget()
@@ -2475,8 +2481,7 @@ class MainWindowTests(unittest.TestCase):
         ]
         self.assertEqual(
             header_widgets,
-            [
-                emblem,
+            ([emblem] if emblem else []) + [
                 self.window.undo_button,
                 self.window.redo_button,
                 self.window.history_separator,
@@ -2605,6 +2610,91 @@ class MainWindowTests(unittest.TestCase):
         ]
 
         self.assertEqual(top_edges, [top_edges[0]] * len(buttons))
+
+    def test_cocoa_unified_titlebar_layout(self) -> None:
+        if QApplication.platformName() != "cocoa":
+            self.skipTest("macOS Cocoa unified titlebar regression")
+
+        header = self.window.header_panel
+        self.assertIsNone(header.findChild(StudioEmblem, "appEmblem"))
+        self.assertEqual(header.mapTo(self.window, QPoint()), QPoint())
+        self.assertEqual(header.height(), MACOS_HEADER_HEIGHT)
+        self.assertEqual(header.layout().contentsMargins().left(), MACOS_TRAFFIC_LIGHT_INSET)
+        for button in (self.window.import_button, self.window.export_button):
+            top = button.mapTo(header, QPoint()).y()
+            self.assertEqual(top + button.height() / 2, header.height() / 2)
+
+        lib = _objc()
+        ns_window = _msg(lib, int(self.window.winId()), "window")
+        self.assertEqual(_msg(lib, ns_window, "titleVisibility", c_long), 1)
+        self.assertEqual(_msg(lib, ns_window, "toolbarStyle", c_long), 3)
+        for kind in (0, 1, 2):  # AppKit close, minimize and zoom button types.
+            button = _msg(
+                lib, ns_window, "standardWindowButton:", c_void_p, (c_ulong,), kind
+            )
+            self.assertTrue(button)
+            self.assertFalse(_msg(lib, button, "isHidden", c_bool))
+
+    def test_cocoa_titlebar_transfers_only_empty_space_presses_to_appkit(self) -> None:
+        if QApplication.platformName() != "cocoa":
+            self.skipTest("macOS Cocoa titlebar input regression")
+
+        lib = _objc()
+        ns_window = _msg(lib, int(self.window.winId()), "window")
+        event_class = lib.objc_getClass(b"NSEvent")
+        window_number = _msg(lib, ns_window, "windowNumber", c_long)
+        content_view = _msg(lib, ns_window, "contentView")
+        mouse_down, mouse_up, mouse_dragged = 1, 2, 6  # NSEventType values
+
+        def send_event(kind: int, point: QPoint, clicks: int = 1) -> int:
+            location = _msg(
+                lib, content_view, "convertPoint:toView:",
+                _NSPoint, (_NSPoint, c_void_p), _NSPoint(point.x(), point.y()), None,
+            )
+            event = _msg(
+                lib, event_class,
+                "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:"
+                "context:eventNumber:clickCount:pressure:",
+                c_void_p, (c_ulong, _NSPoint, c_ulong, c_double, c_long,
+                           c_void_p, c_long, c_long, c_float),
+                kind, location, 0, time.monotonic(), window_number, None, 1, clicks, 1.0,
+            )
+            _msg(lib, ns_window, "sendEvent:", None, (c_void_p,), event)
+            return event
+
+        drag_events = []
+
+        def record_drag(lib, receiver, selector, *args):
+            if selector == "performWindowDragWithEvent:":
+                drag_events.append(args[-1])
+                return None
+            return _msg(lib, receiver, selector, *args)
+
+        with (
+            patch("ui.macos_titlebar._msg", side_effect=record_drag),
+            patch("ui.macos_titlebar._double_click") as double_click,
+        ):
+            empty = QPoint(200, MACOS_HEADER_HEIGHT - 2)
+            press = send_event(mouse_down, empty)
+            self.assertEqual(drag_events, [press])
+            end = empty + QPoint(50, 20)
+            send_event(mouse_dragged, end)
+            send_event(mouse_up, end)
+            send_event(mouse_down, empty, clicks=2)
+            double_click.assert_called_once_with(lib, ns_window)
+
+            button = self.window.import_button
+            pressed = QSignalSpy(button.pressed)
+            for point in (
+                button.mapTo(self.window, button.rect().center()),
+                QPoint(45, 26),
+                QPoint(200, MACOS_HEADER_HEIGHT + 1),
+            ):
+                send_event(mouse_down, point)
+                send_event(mouse_up, end)
+                self.app.processEvents()
+            self.assertEqual(pressed.count(), 1)
+            self.assertEqual(drag_events, [press])
 
     def test_header_icons_share_the_centre_line_of_the_labelled_buttons(
         self,
