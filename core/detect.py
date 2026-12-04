@@ -71,6 +71,10 @@ def _get_landmarker() -> FaceLandmarker:
         return _landmarker
 
 
+def warm_up() -> None:
+    _get_landmarker()
+
+
 def _absolute_point(landmark, image_width: int, image_height: int) -> Point:
     return Point(
         x=float(landmark.x) * image_width,

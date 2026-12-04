@@ -1,6 +1,7 @@
 import importlib
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -13,6 +14,23 @@ from PySide6.QtWidgets import QApplication
 
 
 class MainEntryTests(unittest.TestCase):
+    def test_import_defers_mediapipe_and_matplotlib(self) -> None:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import main; import sys; "
+                "print('mediapipe' in sys.modules, 'matplotlib' in sys.modules)",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.stdout.strip(), "False False")
+
     def test_import_configures_bundled_matting_model_before_ui_imports(self) -> None:
         os.environ.pop("U2NET_HOME", None)
         os.environ.pop("MODEL_CHECKSUM_DISABLED", None)

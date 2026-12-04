@@ -1917,6 +1917,25 @@ class MainWindowTests(unittest.TestCase):
             (67, 142, 219),
         )
 
+    def test_loading_photo_shows_pending_warmup_before_detection(self) -> None:
+        status = self.window.status_label
+        pending_message = "正在准备人脸检测，首次启动需要几秒…"
+
+        def detect_face(_image):
+            self.assertEqual(status.text(), pending_message)
+            repaint.assert_called_once_with()
+            return self.detection
+
+        with (
+            patch("ui.main_window.detector_warmup.is_pending", return_value=True),
+            patch.object(status, "repaint", wraps=status.repaint) as repaint,
+            patch("ui.main_window.detect_face", side_effect=detect_face) as detect,
+        ):
+            self.assertTrue(self.window.load_image(self.image_path))
+
+        detect.assert_called_once()
+        self.assertNotEqual(status.text(), pending_message)
+
     def test_bad_file_and_missing_face_show_recoverable_status(self) -> None:
         bad_path = Path(self.temp_dir.name) / "broken.jpg"
         bad_path.write_text("not an image", encoding="utf-8")

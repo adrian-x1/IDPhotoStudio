@@ -10,13 +10,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import time
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from PIL import Image
 from PySide6.QtGui import QUndoCommand
 
 from core.crop import CropBox
-from core.detect import FaceDetectionResult
+
+if TYPE_CHECKING:
+    from core.detect import FaceDetectionResult
 
 
 # Successive steps of the same kind closer together than this collapse into

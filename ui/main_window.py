@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -74,7 +75,6 @@ from core.crop import (
     is_insufficient_resolution,
     minimum_face_height_for_300dpi,
 )
-from core.detect import FaceDetectionResult, detect_face
 from core.export import (
     export_jpeg,
     export_pdf,
@@ -95,6 +95,7 @@ from core.layout import (
 from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
 from core.units import px_to_mm
+from ui import detector_warmup
 from ui.crop_view import CropView
 from ui.edit_history import EditCommand, EditState
 from ui.export_dialog import AdvancedExportDialog
@@ -107,6 +108,9 @@ from ui.theme import (
     apply_theme,
     control_icon,
 )
+
+if TYPE_CHECKING:
+    from core.detect import FaceDetectionResult
 
 
 ORIGINAL_BACKGROUND = "保持原底"
@@ -144,6 +148,12 @@ IMAGE_FILE_FILTER = "照片 (" + " ".join(
 JPEG_FILE_FILTER = "JPEG 图像 (*.jpg *.jpeg)"
 PNG_FILE_FILTER = "PNG 图像 (*.png)"
 PDF_FILE_FILTER = "PDF 文档 (*.pdf)"
+
+
+def detect_face(rgb_image: np.ndarray) -> FaceDetectionResult | None:
+    from core.detect import detect_face as _detect_face
+
+    return _detect_face(rgb_image)
 
 
 def _rotate_image_clockwise(
@@ -1712,6 +1722,9 @@ class MainWindow(QMainWindow):
             self._photo_rotation_quarters,
         )
         self.crop_view.set_image(self.source_image)
+        if detector_warmup.is_pending():
+            self.status_label.setText("正在准备人脸检测，首次启动需要几秒…")
+            self.status_label.repaint()
         try:
             detection = detect_face(np.asarray(self.source_image))
         except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
