@@ -2635,45 +2635,164 @@ class MainWindowTests(unittest.TestCase):
     def test_header_bar_drag_and_double_click_in_unified_mode(self) -> None:
         bar = HeaderBar(unified_titlebar=True)
         bar.resize(400, HEADER_HEIGHT)
+        bar.move(100, 100)
         bar.show()
         self.app.processEvents()
         try:
-            with (
-                patch.object(bar.windowHandle(), "startSystemMove") as start_move,
-                patch("ui.main_window.perform_macos_titlebar_double_click") as dbl_click,
-            ):
-                press = QMouseEvent(
-                    QEvent.Type.MouseButtonPress,
-                    QPointF(120.0, 20.0),
-                    QPointF(120.0, 20.0),
-                    Qt.MouseButton.LeftButton,
-                    Qt.MouseButton.LeftButton,
+            def _event(
+                kind: QEvent.Type,
+                gx: float,
+                gy: float,
+                button: Qt.MouseButton,
+                buttons: Qt.MouseButton,
+            ) -> QMouseEvent:
+                return QMouseEvent(
+                    kind,
+                    QPointF(gx - bar.x(), gy - bar.y()),
+                    QPointF(gx, gy),
+                    button,
+                    buttons,
                     Qt.KeyboardModifier.NoModifier,
                 )
+
+            with (
+                patch.object(
+                    bar.windowHandle(), "startSystemMove", return_value=True
+                ) as start_move,
+                patch("ui.main_window.macos_can_start_system_move", return_value=True),
+                patch(
+                    "ui.main_window.macos_is_left_mouse_button_down",
+                    return_value=False,
+                ),
+                patch("ui.main_window.perform_macos_titlebar_double_click") as dbl_click,
+            ):
+                press = _event(
+                    QEvent.Type.MouseButtonPress,
+                    220.0,
+                    120.0,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                )
+                press.ignore()
                 bar.mousePressEvent(press)
+                # Accepting the press secures implicit mouse grab across drags.
+                self.assertTrue(press.isAccepted())
                 start_move.assert_not_called()
 
-                move = QMouseEvent(
+                move = _event(
                     QEvent.Type.MouseMove,
-                    QPointF(132.0, 24.0),
-                    QPointF(132.0, 24.0),
+                    232.0,
+                    124.0,
                     Qt.MouseButton.NoButton,
                     Qt.MouseButton.LeftButton,
-                    Qt.KeyboardModifier.NoModifier,
                 )
                 bar.mouseMoveEvent(move)
                 start_move.assert_called_once_with()
 
-                dbl = QMouseEvent(
+                dbl = _event(
                     QEvent.Type.MouseButtonDblClick,
-                    QPointF(120.0, 20.0),
-                    QPointF(120.0, 20.0),
+                    220.0,
+                    120.0,
                     Qt.MouseButton.LeftButton,
                     Qt.MouseButton.LeftButton,
-                    Qt.KeyboardModifier.NoModifier,
                 )
                 bar.mouseDoubleClickEvent(dbl)
                 dbl_click.assert_called_once_with(bar)
+
+            # Force Touch / long-press case A: NSApp.currentEvent is Pressure or
+            # AppKitDefined, so native drag is skipped and manual move runs immediately.
+            origin = bar.pos()
+            with (
+                patch.object(
+                    bar.windowHandle(), "startSystemMove", return_value=True
+                ) as start_move,
+                patch("ui.main_window.macos_can_start_system_move", return_value=False),
+            ):
+                bar.mousePressEvent(
+                    _event(
+                        QEvent.Type.MouseButtonPress,
+                        200.0,
+                        120.0,
+                        Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.LeftButton,
+                    )
+                )
+                bar.mouseMoveEvent(
+                    _event(
+                        QEvent.Type.MouseMove,
+                        230.0,
+                        145.0,
+                        Qt.MouseButton.NoButton,
+                        Qt.MouseButton.LeftButton,
+                    )
+                )
+                start_move.assert_not_called()
+                self.assertEqual(bar.pos(), origin + QPoint(30, 25))
+                bar.mouseMoveEvent(
+                    _event(
+                        QEvent.Type.MouseMove,
+                        250.0,
+                        160.0,
+                        Qt.MouseButton.NoButton,
+                        Qt.MouseButton.LeftButton,
+                    )
+                )
+                self.assertEqual(bar.pos(), origin + QPoint(50, 40))
+                bar.mouseReleaseEvent(
+                    _event(
+                        QEvent.Type.MouseButtonRelease,
+                        250.0,
+                        160.0,
+                        Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.NoButton,
+                    )
+                )
+
+            # Long-press case B: AppKit performWindowDragWithEvent: returns
+            # immediately without moving while the left button is still held.
+            origin2 = bar.pos()
+            with (
+                patch.object(
+                    bar.windowHandle(), "startSystemMove", return_value=True
+                ) as start_move,
+                patch("ui.main_window.macos_can_start_system_move", return_value=True),
+                patch(
+                    "ui.main_window.macos_is_left_mouse_button_down",
+                    return_value=True,
+                ),
+            ):
+                bar.mousePressEvent(
+                    _event(
+                        QEvent.Type.MouseButtonPress,
+                        300.0,
+                        120.0,
+                        Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.LeftButton,
+                    )
+                )
+                bar.mouseMoveEvent(
+                    _event(
+                        QEvent.Type.MouseMove,
+                        315.0,
+                        130.0,
+                        Qt.MouseButton.NoButton,
+                        Qt.MouseButton.LeftButton,
+                    )
+                )
+                start_move.assert_called_once_with()
+                self.assertEqual(bar.pos(), origin2 + QPoint(15, 10))
+                bar.mouseMoveEvent(
+                    _event(
+                        QEvent.Type.MouseMove,
+                        340.0,
+                        155.0,
+                        Qt.MouseButton.NoButton,
+                        Qt.MouseButton.LeftButton,
+                    )
+                )
+                # Manual move continues without retrying startSystemMove.
+                start_move.assert_called_once_with()
+                self.assertEqual(bar.pos(), origin2 + QPoint(40, 35))
         finally:
             bar.close()
 

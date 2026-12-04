@@ -30,6 +30,8 @@ MACOS_TRAFFIC_LIGHT_INSET = 92
 _NS_WINDOW_TITLE_HIDDEN = 1
 _NS_TITLEBAR_SEPARATOR_STYLE_NONE = 1
 _NS_WINDOW_TOOLBAR_STYLE_UNIFIED = 3
+_NS_EVENT_TYPE_LEFT_MOUSE_DOWN = 1
+_NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED = 6
 _TOOLBAR_IDENTIFIER = b"IDPhotoStudioUnifiedHeader"
 
 _OBJC_LIB: ctypes.CDLL | None = None
@@ -239,6 +241,49 @@ def apply_macos_unified_titlebar(window: QWidget) -> bool:
         )
 
     return True
+
+
+def macos_can_start_system_move() -> bool:
+    """Return False on Cocoa if NSApp.currentEvent cannot start a native drag.
+
+    Qt delivers mouse events asynchronously via QWindowSystemInterface, and a
+    Force Touch long-press emits NSEventTypePressure / AppKitDefined events
+    while holding still.  Calling QWindow.startSystemMove() when currentEvent
+    is not LeftMouseDown or LeftMouseDragged fails or aborts in AppKit.
+    """
+    if not is_macos_cocoa():
+        return True
+    lib = _objc()
+    if lib is None:
+        return False
+    ns_app_cls = lib.objc_getClass(b"NSApplication")
+    if not ns_app_cls:
+        return False
+    ns_app = _msg(lib, ns_app_cls, "sharedApplication")
+    if not ns_app:
+        return False
+    event = _msg(lib, ns_app, "currentEvent")
+    if not event:
+        return False
+    event_type = int(_msg(lib, event, "type", c_ulong))
+    return event_type in (
+        _NS_EVENT_TYPE_LEFT_MOUSE_DOWN,
+        _NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED,
+    )
+
+
+def macos_is_left_mouse_button_down() -> bool:
+    """Query hardware left mouse button state from WindowServer via NSEvent."""
+    if not is_macos_cocoa():
+        return False
+    lib = _objc()
+    if lib is None:
+        return False
+    ns_event_cls = lib.objc_getClass(b"NSEvent")
+    if not ns_event_cls:
+        return False
+    buttons = int(_msg(lib, ns_event_cls, "pressedMouseButtons", c_ulong))
+    return bool(buttons & 1)
 
 
 def perform_macos_titlebar_double_click(window: QWidget) -> bool:
