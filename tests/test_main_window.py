@@ -3013,7 +3013,7 @@ class MainWindowTests(unittest.TestCase):
                 self.assertIn("导出", self.window.status_label.text())
                 self.assertIn(str(error), self.window.status_label.text())
 
-    def test_print_outcomes_update_status_without_overwriting_cancel(self) -> None:
+    def test_print_outcomes_update_status_and_show_relevant_warnings(self) -> None:
         self.assertTrue(self.load_portrait())
 
         platform_phrases = {
@@ -3048,7 +3048,6 @@ class MainWindowTests(unittest.TestCase):
                 set_window_title.assert_called_once_with("没有找到打印机")
                 dialog_exec.assert_called_once_with()
 
-        previous_status = self.window.status_label.text()
         previous_dialogs = self.window.findChildren(QMessageBox)
         with (
             patch(
@@ -3060,7 +3059,29 @@ class MainWindowTests(unittest.TestCase):
             QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
         dialog_exec.assert_not_called()
         self.assertEqual(self.window.findChildren(QMessageBox), previous_dialogs)
-        self.assertEqual(self.window.status_label.text(), previous_status)
+        self.assertEqual(self.window.status_label.text(), "已取消打印")
+
+        cases = (
+            (
+                PrintOutcome.PAPER_MISMATCH,
+                "纸张尺寸或方向不匹配",
+                "请在打印设置中选择 4R（102 × 152 mm，纵向）后重试。",
+            ),
+            (
+                PrintOutcome.FAILED,
+                "打印失败",
+                "请检查打印机状态。如果要保存为 PDF，请确认输出路径可写。",
+            ),
+        )
+        for outcome, status, guidance in cases:
+            with (
+                self.subTest(outcome=outcome),
+                patch("ui.main_window.print_sheet", return_value=outcome),
+                patch("ui.main_window.QMessageBox.warning") as warning,
+            ):
+                QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
+                self.assertEqual(self.window.status_label.text(), status)
+                warning.assert_called_once_with(self.window, status, guidance)
 
         with (
             patch(
@@ -3072,7 +3093,7 @@ class MainWindowTests(unittest.TestCase):
             QTest.mouseClick(self.window.print_button, Qt.MouseButton.LeftButton)
         dialog_exec.assert_not_called()
         self.assertEqual(self.window.findChildren(QMessageBox), previous_dialogs)
-        self.assertEqual(self.window.status_label.text(), "已发送到打印机")
+        self.assertEqual(self.window.status_label.text(), "打印任务已提交给打印系统")
 
     def test_darkroom_workspace_uses_two_column_canvas_and_unified_inspector(self) -> None:
         inspector = getattr(self.window, "inspector_panel", None)
@@ -3448,7 +3469,7 @@ class MainWindowTests(unittest.TestCase):
             self.press_shortcut(Qt.Key.Key_P)
 
         print_sheet.assert_called_once()
-        self.assertEqual(self.window.status_label.text(), "已发送到打印机")
+        self.assertEqual(self.window.status_label.text(), "打印任务已提交给打印系统")
 
     def test_rotation_shortcuts_follow_preview(self) -> None:
         self.press_shortcut(Qt.Key.Key_R)

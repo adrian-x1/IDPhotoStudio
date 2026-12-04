@@ -7,22 +7,27 @@ import sys
 
 from PIL import Image
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QMarginsF, QSizeF
+from PySide6.QtCore import QMarginsF, QRect, QSizeF
 from PySide6.QtGui import QColorSpace, QImage, QPageLayout, QPageSize, QPainter
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import QDialog, QWidget
 
 from core.export import OUTPUT_DPI
-from core.layout import LayoutResult
+from core.layout import PAPER_4R_MM, LayoutResult
+from core.units import mm_to_px
 
 
 DOTS_PER_METRE_300_DPI = round(OUTPUT_DPI / 0.0254)
+# Allow 4 × 6 inch paper (101.6 × 152.4 mm) and driver rounding.
+PAPER_SIZE_TOLERANCE_MM = 0.5
 
 
 class PrintOutcome(Enum):
-    PRINTED = auto()
+    PRINTED = auto()  # Submitted to the print system.
     CANCELLED = auto()
     NO_PRINTER = auto()
+    PAPER_MISMATCH = auto()
+    FAILED = auto()
 
 
 def no_printer_message() -> str:
@@ -60,7 +65,7 @@ def print_sheet(
     printer = QPrinter(QPrinter.PrinterMode.HighResolution)
     printer.setPageSize(
         QPageSize(
-            QSizeF(102, 152),
+            QSizeF(*PAPER_4R_MM),
             QPageSize.Unit.Millimeter,
             "4R",
         )
@@ -81,12 +86,37 @@ def print_sheet(
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return PrintOutcome.CANCELLED
 
+    page_layout = printer.pageLayout()
+    paper_rect = page_layout.fullRect(QPageLayout.Unit.Millimeter)
+    width_error_mm = abs(paper_rect.width() - layout.paper_width_mm)
+    height_error_mm = abs(paper_rect.height() - layout.paper_height_mm)
+    if max(width_error_mm, height_error_mm) > PAPER_SIZE_TOLERANCE_MM:
+        return PrintOutcome.PAPER_MISMATCH
+
+    printer.setFullPage(True)
     qimage = _prepare_print_image(sheet_image)
-    target = printer.pageLayout().fullRectPixels(printer.resolution())
-    painter = QPainter(printer)
+    dpi = printer.resolution()
+    # Keep the layout at its nominal size on compatible sheets.
+    target = QRect(
+        0,
+        0,
+        mm_to_px(layout.paper_width_mm, dpi),
+        mm_to_px(layout.paper_height_mm, dpi),
+    )
+    target.moveCenter(page_layout.fullRectPixels(dpi).center())
+
+    painter = QPainter()
+    if not painter.begin(printer):
+        return PrintOutcome.FAILED
     try:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.drawImage(target, qimage, qimage.rect())
     finally:
-        painter.end()
+        finished = painter.end()
+
+    if not finished or printer.printerState() in (
+        QPrinter.PrinterState.Error,
+        QPrinter.PrinterState.Aborted,
+    ):
+        return PrintOutcome.FAILED
     return PrintOutcome.PRINTED

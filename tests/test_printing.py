@@ -1,15 +1,20 @@
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
+from PySide6.QtCore import QSize, QSizeF
 from PySide6.QtGui import QColorSpace, QPageLayout, QPageSize, QPainter
-from PySide6.QtPrintSupport import QPrintDialog
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import QApplication, QDialog
 
-from core.layout import solve_layout
+from core.layout import LayoutResult, solve_layout
+from core.units import mm_to_px
 from ui import printing as printing_module
 from ui.printing import PrintOutcome, print_sheet
 
@@ -18,6 +23,50 @@ class PrintingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def print_to_pdf(
+        self,
+        path: Path,
+        layout: LayoutResult,
+        *,
+        page_size: QPageSize | None = None,
+        orientation: QPageLayout.Orientation | None = None,
+    ) -> PrintOutcome:
+        sheet = Image.new(
+            "RGB",
+            (mm_to_px(layout.paper_width_mm), mm_to_px(layout.paper_height_mm)),
+            (67, 142, 219),
+        )
+
+        def accept_dialog(dialog: QPrintDialog) -> QDialog.DialogCode:
+            printer = dialog.printer()
+            printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+            printer.setOutputFileName(str(path))
+            if page_size is not None:
+                self.assertTrue(printer.setPageSize(page_size))
+            if orientation is not None:
+                self.assertTrue(printer.setPageOrientation(orientation))
+            return QDialog.DialogCode.Accepted
+
+        with (
+            patch.object(QPrinterInfo, "availablePrinters", return_value=[object()]),
+            patch.object(QPrintDialog, "exec", accept_dialog),
+        ):
+            return print_sheet(sheet, layout)
+
+    def assert_pdf_page(self, path: Path, width_pt: int, height_pt: int) -> None:
+        document = QPdfDocument(self.app)
+        try:
+            self.assertIs(document.load(str(path)), QPdfDocument.Error.None_)
+            self.assertEqual(document.pageCount(), 1)
+            size = document.pagePointSize(0)
+            self.assertAlmostEqual(size.width(), width_pt, delta=0.5)
+            self.assertAlmostEqual(size.height(), height_pt, delta=0.5)
+            center = document.render(0, QSize(32, 32)).pixelColor(16, 16)
+            self.assertGreater(center.blue(), center.red() + 100)
+        finally:
+            document.close()
+            document.deleteLater()
 
     def test_reports_no_printer_without_opening_a_dialog(self) -> None:
         sheet = Image.new("RGB", (1205, 1795), "white")
@@ -132,7 +181,9 @@ class PrintingTests(unittest.TestCase):
                     outcome = print_sheet(sheet, layout)
 
                 self.assertIs(outcome, PrintOutcome.PRINTED)
-                printer = painter_class.call_args.args[0]
+                painter = painter_class.return_value
+                painter.begin.assert_called_once()
+                printer = painter.begin.call_args.args[0]
                 page_layout = printer.pageLayout()
                 self.assertTrue(printer.fullPage())
                 self.assertIs(page_layout.orientation(), expected_orientation)
@@ -147,19 +198,101 @@ class PrintingTests(unittest.TestCase):
                     (0.0, 0.0, 0.0, 0.0),
                 )
 
-                painter = painter_class.return_value
                 painter.setRenderHint.assert_called_once_with(
                     QPainter.RenderHint.SmoothPixmapTransform,
                     True,
                 )
                 painter.drawImage.assert_called_once()
+                painter.end.assert_called_once_with()
                 target, qimage, source = painter.drawImage.call_args.args
+                dpi = printer.resolution()
                 self.assertEqual(
-                    target,
-                    page_layout.fullRectPixels(printer.resolution()),
+                    target.center(), page_layout.fullRectPixels(dpi).center()
+                )
+                self.assertEqual(
+                    (target.width(), target.height()),
+                    (
+                        mm_to_px(layout.paper_width_mm, dpi),
+                        mm_to_px(layout.paper_height_mm, dpi),
+                    ),
                 )
                 self.assertEqual((qimage.width(), qimage.height()), sheet.size)
                 self.assertEqual(source, qimage.rect())
+
+    def test_writes_4r_pdf_in_both_orientations(self) -> None:
+        cases = (
+            (solve_layout(25, 35), (289, 431)),
+            (solve_layout(55, 84), (431, 289)),
+        )
+        with TemporaryDirectory() as temp_dir:
+            for layout, page_points in cases:
+                with self.subTest(layout=layout):
+                    path = Path(temp_dir) / f"{page_points[0]}.pdf"
+                    self.assertIs(self.print_to_pdf(path, layout), PrintOutcome.PRINTED)
+                    self.assert_pdf_page(path, *page_points)
+
+    def test_accepts_equivalent_paper_sizes_with_different_names(self) -> None:
+        cases = (
+            (QPageSize(QSizeF(102, 152), QPageSize.Unit.Millimeter, "Photo"), (289, 431)),
+            (QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "4 × 6"), (288, 432)),
+        )
+        layout = solve_layout(25, 35)
+        with TemporaryDirectory() as temp_dir:
+            for page_size, page_points in cases:
+                with self.subTest(name=page_size.name()):
+                    path = Path(temp_dir) / f"{page_points[0]}.pdf"
+                    outcome = self.print_to_pdf(path, layout, page_size=page_size)
+                    self.assertIs(outcome, PrintOutcome.PRINTED)
+                    self.assert_pdf_page(path, *page_points)
+
+    def test_rejects_a4_selected_in_the_dialog_without_writing_pdf(self) -> None:
+        layout = solve_layout(25, 35)
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "a4.pdf"
+            outcome = self.print_to_pdf(
+                path, layout, page_size=QPageSize(QPageSize.PageSizeId.A4)
+            )
+            self.assertIs(outcome, PrintOutcome.PAPER_MISMATCH)
+            self.assertFalse(path.exists())
+
+    def test_rejects_wrong_orientation_without_writing_pdf(self) -> None:
+        layout = solve_layout(25, 35)
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "wrong-orientation.pdf"
+            outcome = self.print_to_pdf(
+                path, layout, orientation=QPageLayout.Orientation.Landscape
+            )
+            self.assertIs(outcome, PrintOutcome.PAPER_MISMATCH)
+            self.assertFalse(path.exists())
+
+    def test_reports_failure_when_the_pdf_parent_directory_does_not_exist(self) -> None:
+        layout = solve_layout(25, 35)
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "missing" / "sheet.pdf"
+            self.assertIs(self.print_to_pdf(path, layout), PrintOutcome.FAILED)
+            self.assertFalse(path.exists())
+
+    def test_reports_detectable_failures_when_finishing(self) -> None:
+        cases = (
+            (False, QPrinter.PrinterState.Idle),
+            (True, QPrinter.PrinterState.Error),
+            (True, QPrinter.PrinterState.Aborted),
+        )
+        layout = solve_layout(25, 35)
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "sheet.pdf"
+            for finished, state in cases:
+                with (
+                    self.subTest(finished=finished, state=state),
+                    patch.object(printing_module, "QPainter") as painter_class,
+                    patch.object(QPrinter, "printerState", return_value=state),
+                ):
+                    painter = painter_class.return_value
+                    painter.begin.return_value = True
+                    painter.end.return_value = finished
+                    outcome = self.print_to_pdf(path, layout)
+                    self.assertIs(outcome, PrintOutcome.FAILED)
+                    painter.end.assert_called_once_with()
 
 
 if __name__ == "__main__":

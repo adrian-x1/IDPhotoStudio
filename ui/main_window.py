@@ -2345,8 +2345,27 @@ class MainWindow(QMainWindow):
             message.setInformativeText(no_printer_message())
             message.setWindowTitle("没有找到打印机")
             message.exec()
+        elif outcome is PrintOutcome.CANCELLED:
+            self.status_label.setText("已取消打印")
+        elif outcome is PrintOutcome.PAPER_MISMATCH:
+            self.status_label.setText("纸张尺寸或方向不匹配")
+            width_mm = self.sheet_layout.paper_width_mm
+            height_mm = self.sheet_layout.paper_height_mm
+            orientation = "横向" if width_mm > height_mm else "纵向"
+            QMessageBox.warning(
+                self,
+                "纸张尺寸或方向不匹配",
+                f"请在打印设置中选择 4R（{width_mm:g} × {height_mm:g} mm，{orientation}）后重试。",
+            )
+        elif outcome is PrintOutcome.FAILED:
+            self.status_label.setText("打印失败")
+            QMessageBox.warning(
+                self,
+                "打印失败",
+                "请检查打印机状态。如果要保存为 PDF，请确认输出路径可写。",
+            )
         elif outcome is PrintOutcome.PRINTED:
-            self.status_label.setText("已发送到打印机")
+            self.status_label.setText("打印任务已提交给打印系统")
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if _first_supported_local_image(event.mimeData()) is not None:
