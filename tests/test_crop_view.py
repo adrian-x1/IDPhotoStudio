@@ -339,6 +339,46 @@ class CropViewTests(unittest.TestCase):
         self.wheel(1, Qt.KeyboardModifier.ShiftModifier)
         self.assertAlmostEqual(self.view.crop_box.width, self.auto_box.width * 1.005)
 
+    def test_trackpad_pixel_scroll_streams_live_updates_and_finishes_once(self) -> None:
+        changed = QSignalSpy(self.view.cropBoxChanged)
+        finished = QSignalSpy(self.view.interactionFinished)
+        position = QPointF(self.view.rect().center())
+        global_pos = QPointF(self.view.mapToGlobal(position.toPoint()))
+
+        for delta in (4, 6, 8):
+            event = QWheelEvent(
+                position,
+                global_pos,
+                QPoint(0, delta),
+                QPoint(0, delta * 2),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+            self.app.sendEvent(self.view, event)
+        self.app.processEvents()
+
+        self.assertEqual(changed.count(), 3)
+        self.assertEqual(finished.count(), 0)
+        self.assertTrue(self.view.is_wheel_active)
+
+        end_event = QWheelEvent(
+            position,
+            global_pos,
+            QPoint(),
+            QPoint(),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollEnd,
+            False,
+        )
+        self.app.sendEvent(self.view, end_event)
+        self.app.processEvents()
+
+        self.assertFalse(self.view.is_wheel_active)
+        self.assertEqual(finished.count(), 1)
+
     def test_arrow_keys_move_in_image_pixels_and_emit_both_signals(self) -> None:
         changed = QSignalSpy(self.view.cropBoxChanged)
         finished = QSignalSpy(self.view.interactionFinished)

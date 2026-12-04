@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PIL import Image
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -95,6 +95,12 @@ class CropView(QWidget):
         self._drag_start_box: CropBox | None = None
         self._drag_changed = False
         self._empty_hovered = False
+        self._wheel_active = False
+        self._wheel_step_in_progress = False
+        self._wheel_idle_timer = QTimer(self)
+        self._wheel_idle_timer.setSingleShot(True)
+        self._wheel_idle_timer.setInterval(140)
+        self._wheel_idle_timer.timeout.connect(self._finish_wheel_interaction)
 
         self.setMinimumSize(160, 220)
         self.setObjectName("cropCanvas")
@@ -118,10 +124,24 @@ class CropView(QWidget):
     def is_dragging(self) -> bool:
         return self._drag_mode is not None
 
+    @property
+    def is_wheel_active(self) -> bool:
+        return self._wheel_active
+
+    @property
+    def is_wheel_step(self) -> bool:
+        return self._wheel_step_in_progress
+
+    @property
+    def is_interacting(self) -> bool:
+        return self._drag_mode is not None or self._wheel_active
+
     def pixmap(self) -> QPixmap:
         return self._pixmap or QPixmap()
 
     def set_image(self, image: Image.Image) -> None:
+        self._wheel_idle_timer.stop()
+        self._wheel_active = False
         self._source_image = image
         self._pixmap = _pil_to_qpixmap(image)
         self._display_pixmap = None
@@ -156,6 +176,8 @@ class CropView(QWidget):
         self.update()
 
     def clear_image(self) -> None:
+        self._wheel_idle_timer.stop()
+        self._wheel_active = False
         self._source_image = None
         self._pixmap = None
         self._display_pixmap = None
@@ -518,17 +540,66 @@ class CropView(QWidget):
         event.accept()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        if self._crop_box is None or event.angleDelta().y() == 0:
+        if self._crop_box is None:
             super().wheelEvent(event)
             return
-        steps = event.angleDelta().y() / 120.0
+
+        if event.phase() == Qt.ScrollPhase.ScrollEnd:
+            if self._wheel_active:
+                self._finish_wheel_interaction()
+            event.accept()
+            return
+
+        pixel_delta_y = event.pixelDelta().y()
+        angle_delta_y = event.angleDelta().y()
+        has_trackpad_pixels = not event.pixelDelta().isNull()
+
+        if has_trackpad_pixels:
+            if pixel_delta_y == 0:
+                event.accept()
+                return
+            # macOS trackpad emits smooth high-frequency pixel deltas; 16px
+            # matches one tactile wheel notch while staying silky at 120Hz.
+            steps = max(min(pixel_delta_y / 16.0, 6.0), -6.0)
+        else:
+            if angle_delta_y == 0:
+                super().wheelEvent(event)
+                return
+            steps = angle_delta_y / 120.0
+
         base = (
             1.005
             if event.modifiers() & Qt.KeyboardModifier.ShiftModifier
             else 1.02
         )
-        self._apply_discrete_box(self._scale_box(base**steps))
+        new_box = self._scale_box(base**steps)
+
+        if has_trackpad_pixels:
+            # Continuous trackpad gesture: stream live crop updates at 120Hz
+            # and commit one interactionFinished once fingers/momentum settle.
+            self._wheel_active = True
+            self._wheel_idle_timer.start()
+            if new_box != self._crop_box:
+                self._crop_box = new_box
+                self.update()
+                self.cropBoxChanged.emit(new_box)
+            event.accept()
+            return
+
+        self._wheel_step_in_progress = True
+        try:
+            self._apply_discrete_box(new_box)
+        finally:
+            self._wheel_step_in_progress = False
         event.accept()
+
+    def _finish_wheel_interaction(self) -> None:
+        self._wheel_idle_timer.stop()
+        if not self._wheel_active:
+            return
+        self._wheel_active = False
+        if self._crop_box is not None:
+            self.interactionFinished.emit(self._crop_box)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if (

@@ -3052,6 +3052,10 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.count_label.text(), "共 12 张")
         self.assertFalse(self.window.count_label.isHidden())
         self.assertFalse(hasattr(self.window, "count_number_label"))
+        self.assertEqual(
+            self.window.spec_combo.itemData(0, Qt.ItemDataRole.UserRole),
+            "25 × 35 mm",
+        )
         self.assertIn("3列×4行", self.window.preview_meta_label.text())
         self.assertEqual(self.window.sheet_preview.objectName(), "paperPreview")
         # Paper shadow is painted directly at native Retina DPR rather than
