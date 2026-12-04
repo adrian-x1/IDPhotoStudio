@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image, ImageOps
-from PIL.ImageQt import ImageQt
 from PySide6.QtCore import (
     QEvent,
     QMimeData,
@@ -29,6 +28,7 @@ from PySide6.QtGui import (
     QDropEvent,
     QFocusEvent,
     QFontMetrics,
+    QImage,
     QKeySequence,
     QPainter,
     QPaintEvent,
@@ -48,7 +48,6 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -98,7 +97,7 @@ from core.matting import BACKGROUND_COLORS, composite_background
 from core.metrics import pose_warnings
 from core.units import mm_to_px, px_to_mm
 from ui import detector_warmup
-from ui.crop_view import CropView
+from ui.crop_view import CropView, _pil_to_qpixmap
 from ui.edit_history import EditCommand, EditState
 from ui.export_dialog import AdvancedExportDialog
 from ui.liquid_glass import LiquidGlassSegmentedControl
@@ -199,12 +198,30 @@ def _first_supported_local_image(mime_data: QMimeData) -> Path | None:
 
 
 class ImagePreview(QLabel):
-    """A label that keeps one source pixmap fitted without distortion."""
+    """Native-Retina image preview using Pillow LANCZOS downscaling.
 
-    def __init__(self, empty_text: str, accessible_name: str) -> None:
+    Standard ``QLabel.setPixmap(scaled(contentsRect().size()))`` scales into
+    1x logical pixels and lets HiDPI displays upscale it back 2x, softening
+    fine details; ``QGraphicsDropShadowEffect`` compounds that by rasterising
+    the whole widget into a 1x offscreen buffer.  Scaling straight into
+    physical device pixels with ``setDevicePixelRatio(dpr)`` and painting any
+    paper shadow directly in ``paintEvent`` keeps previews razor-sharp.
+    """
+
+    def __init__(
+        self,
+        empty_text: str,
+        accessible_name: str,
+        *,
+        drop_shadow: bool = False,
+    ) -> None:
         super().__init__(empty_text)
         self._empty_text = empty_text
-        self._source_pixmap: QPixmap | None = None
+        self._drop_shadow = drop_shadow
+        self._source_image: Image.Image | None = None
+        self._rendered_pixmap: QPixmap | None = None
+        self._rendered_key: tuple[int, int, int, float, bool] | None = None
+        self._source_version = 0
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(100, 80)
         self.setSizePolicy(
@@ -215,19 +232,28 @@ class ImagePreview(QLabel):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAccessibleName(accessible_name)
         self.setWordWrap(True)
-        self.setPixmap(QPixmap())
         self.setText(empty_text)
 
-    def set_image(self, image: Image.Image) -> None:
-        qimage = ImageQt(image.convert("RGBA"))
-        self._source_pixmap = QPixmap.fromImage(qimage.copy())
+    @property
+    def has_drop_shadow(self) -> bool:
+        return self._drop_shadow
+
+    def pixmap(self) -> QPixmap:  # type: ignore[override]
+        return self._rendered_pixmap or QPixmap()
+
+    def set_image(self, image: Image.Image, *, fast: bool = False) -> None:
+        self._source_image = image
+        self._source_version += 1
+        self._rendered_key = None
         self.setText("")
-        self._fit_pixmap()
+        self._fit_pixmap(fast=fast)
 
     def clear_image(self, message: str | None = None) -> None:
-        self._source_pixmap = None
-        self.setPixmap(QPixmap())
+        self._source_image = None
+        self._rendered_pixmap = None
+        self._rendered_key = None
         self.setText(message or self._empty_text)
+        self.update()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -237,21 +263,84 @@ class ImagePreview(QLabel):
         super().showEvent(event)
         self._fit_pixmap()
 
-    def _fit_pixmap(self) -> None:
-        if self._source_pixmap is None or self._source_pixmap.isNull():
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._rendered_key = None
+            self._fit_pixmap()
+
+    def _fit_pixmap(self, *, fast: bool = False) -> None:
+        if self._source_image is None:
             return
         available = self.contentsRect().size()
         if available.width() <= 0 or available.height() <= 0:
             available = self.minimumSize()
         if available.width() <= 0 or available.height() <= 0:
-            self.setPixmap(self._source_pixmap)
             return
-        self.setPixmap(
-            self._source_pixmap.scaled(
-                available,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+
+        dpr = max(self.devicePixelRatioF(), 1.0)
+        src_w, src_h = self._source_image.size
+        if src_w <= 0 or src_h <= 0:
+            return
+        scale = min(
+            available.width() * dpr / src_w,
+            available.height() * dpr / src_h,
+        )
+        target_w = max(round(src_w * scale), 1)
+        target_h = max(round(src_h * scale), 1)
+
+        key = (self._source_version, target_w, target_h, round(dpr, 3), fast)
+        if self._rendered_key == key and self._rendered_pixmap is not None:
+            return
+
+        resample = (
+            Image.Resampling.BILINEAR if fast else Image.Resampling.LANCZOS
+        )
+        if (target_w, target_h) == (src_w, src_h):
+            rendered = self._source_image
+        else:
+            rendered = self._source_image.resize((target_w, target_h), resample)
+        pixmap = _pil_to_qpixmap(rendered)
+        pixmap.setDevicePixelRatio(dpr)
+        self._rendered_pixmap = pixmap
+        self._rendered_key = key
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self._rendered_pixmap is None or self._rendered_pixmap.isNull():
+            super().paintEvent(event)
+            return
+        del event
+        painter = QPainter(self)
+        dpr = max(self._rendered_pixmap.devicePixelRatio(), 1.0)
+        draw_w = self._rendered_pixmap.width() / dpr
+        draw_h = self._rendered_pixmap.height() / dpr
+        bounds = QRectF(self.contentsRect())
+        image_rect = QRectF(
+            bounds.left() + (bounds.width() - draw_w) / 2.0,
+            bounds.top() + (bounds.height() - draw_h) / 2.0,
+            draw_w,
+            draw_h,
+        )
+        if self._drop_shadow:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for spread, y_off, alpha in (
+                (7.0, 4.0, 20),
+                (4.0, 2.5, 34),
+                (1.8, 1.5, 48),
+            ):
+                shadow_rect = image_rect.adjusted(
+                    -spread, -spread * 0.4 + y_off, spread, spread + y_off
+                )
+                painter.setBrush(QColor(0, 0, 0, alpha))
+                painter.drawRoundedRect(shadow_rect, 4.0, 4.0)
+            painter.restore()
+        painter.drawPixmap(
+            image_rect,
+            self._rendered_pixmap,
+            QRectF(self._rendered_pixmap.rect()),
         )
 
 
@@ -607,6 +696,12 @@ class MainWindow(QMainWindow):
         self._layout_refine_timer.setSingleShot(True)
         self._layout_refine_timer.setInterval(250)
         self._layout_refine_timer.timeout.connect(self._refine_layout_preview)
+        # Coalesces heavy 4R sheet previews at ~30Hz while dragging so the
+        # crop box itself tracks mouse input at native 120Hz with zero lag.
+        self._drag_preview_timer = QTimer(self)
+        self._drag_preview_timer.setSingleShot(True)
+        self._drag_preview_timer.setInterval(33)
+        self._drag_preview_timer.timeout.connect(self._flush_drag_preview)
         self.undo_stack = QUndoStack(self)
         self.undo_stack.setUndoLimit(UNDO_LIMIT)
         # Set while a recorded state is being put back, so the handlers the
@@ -1044,13 +1139,12 @@ class MainWindow(QMainWindow):
         inspector_layout.addLayout(preview_header)
 
         self.crop_preview = ImagePreview("等待裁剪结果", "裁剪和换底预览")
-        self.sheet_preview = ImagePreview("等待生成 6 寸相纸", "相纸排版预览")
+        self.sheet_preview = ImagePreview(
+            "等待生成 6 寸相纸",
+            "相纸排版预览",
+            drop_shadow=True,
+        )
         self.sheet_preview.setObjectName("paperPreview")
-        paper_shadow = QGraphicsDropShadowEffect(self.sheet_preview)
-        paper_shadow.setBlurRadius(18)
-        paper_shadow.setOffset(0, 3)
-        paper_shadow.setColor(QColor(0, 0, 0, 115))
-        self.sheet_preview.setGraphicsEffect(paper_shadow)
 
         self.preview_well = QFrame()
         self.preview_well.setObjectName("previewWell")
@@ -1106,15 +1200,7 @@ class MainWindow(QMainWindow):
         )
         inspector_layout.addWidget(self.custom_pixel_row)
 
-        background_header = QHBoxLayout()
-        background_header.setContentsMargins(0, 2, 0, 0)
-        background_header.setSpacing(6)
-        background_header.addWidget(self._field_label("底色"))
-        background_header.addStretch(1)
-        self.background_hint_label = QLabel("")
-        self.background_hint_label.setObjectName("fieldMeta")
-        background_header.addWidget(self.background_hint_label)
-        inspector_layout.addLayout(background_header)
+        inspector_layout.addWidget(self._field_label("底色"))
 
         self.background_group = QButtonGroup(self)
         self.original_background_radio = SegmentRadioButton("原底")
@@ -1722,6 +1808,7 @@ class MainWindow(QMainWindow):
         self.portrait_crop_radio.setChecked(True)
         self.face_count = 0
         self._input_warnings = []
+        self._drag_preview_timer.stop()
         self.crop_view.clear_image()
         self._set_rotation_controls_enabled(False)
         self.reset_crop_button.setEnabled(False)
@@ -2112,22 +2199,41 @@ class MainWindow(QMainWindow):
         self._set_cropped_original(box)
         self._update_crop_warning(box, target)
         self.finished_photo = self.cropped_original
-        self.crop_preview.set_image(self.finished_photo)
-        self._refresh_layout(resample=Image.Resampling.BOX)
         self._set_matting_progress(False)
         if self._selected_background() == ORIGINAL_BACKGROUND:
             self._set_status("保持原底，未执行抠图")
         else:
             self._set_status("正在调整裁剪框，松开后重新抠图")
+        if self.crop_view.is_dragging:
+            if not self._drag_preview_timer.isActive():
+                self._drag_preview_timer.start()
+            return
+        self.crop_preview.set_image(self.finished_photo)
+        self._refresh_layout(resample=Image.Resampling.BOX)
+
+    def _flush_drag_preview(self) -> None:
+        if self.finished_photo is None:
+            return
+        if self.preview_stack.currentIndex() == 1:
+            self.crop_preview.set_image(self.finished_photo, fast=True)
+        else:
+            self._refresh_layout(resample=Image.Resampling.BOX, fast_preview=True)
 
     def _on_crop_interaction_finished(self, box: CropBox) -> None:
         del box
+        self._drag_preview_timer.stop()
         if self.cropped_original is None:
             return
         if self._selected_background() == ORIGINAL_BACKGROUND:
+            self.crop_preview.set_image(self.finished_photo)
             self._refresh_layout()
             self._set_status("保持原底，未执行抠图")
         else:
+            self.crop_preview.set_image(self.finished_photo)
+            self._refresh_layout(
+                resample=Image.Resampling.BOX,
+                fast_preview=True,
+            )
             self._request_matting()
         # Wheel and arrow-key steps each finish an interaction; a burst of
         # them is one adjustment to undo.
@@ -2401,18 +2507,7 @@ class MainWindow(QMainWindow):
         return ORIGINAL_BACKGROUND
 
     def _update_background_warning(self) -> None:
-        background = self._selected_background()
-        if background in {"蓝", "红"}:
-            self._background_note = (
-                "白底照片换蓝/红底会在发丝处留白边，建议直接用对应背景色重拍"
-            )
-            self.background_hint_label.setText("实验功能")
-        elif background == "白":
-            self._background_note = "换底是实验功能，效果取决于原图背景。"
-            self.background_hint_label.setText("实验功能")
-        else:
-            self._background_note = ""
-            self.background_hint_label.setText("")
+        self._background_note = ""
         self._refresh_warning_banner()
 
     def _refresh_warning_banner(self) -> None:
@@ -2580,6 +2675,7 @@ class MainWindow(QMainWindow):
         self,
         *,
         resample: Image.Resampling = Image.Resampling.LANCZOS,
+        fast_preview: bool = False,
     ) -> None:
         if self.finished_photo is None:
             return
@@ -2623,7 +2719,7 @@ class MainWindow(QMainWindow):
             draw_cut_lines=self.cut_lines_check.isChecked(),
             resample=resample,
         )
-        self.sheet_preview.set_image(self.sheet_image)
+        self.sheet_preview.set_image(self.sheet_image, fast=fast_preview)
         self._sheet_preview_is_fast = resample != Image.Resampling.LANCZOS
         self._set_count(layout.count)
         self._refresh_preview_meta()
@@ -2761,6 +2857,7 @@ class MainWindow(QMainWindow):
         self._refresh_warning_banner()
 
     def _release_background_work(self) -> None:
+        self._drag_preview_timer.stop()
         self._invalidate_crop_revision()
         self._thread_pool.clear()
 

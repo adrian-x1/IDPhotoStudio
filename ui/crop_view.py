@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 from PIL import Image
-from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QIcon,
+    QImage,
     QKeyEvent,
     QMouseEvent,
     QPaintEvent,
     QPainter,
     QPen,
     QPixmap,
+    QResizeEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QStyle, QStyleOption, QWidget
@@ -26,6 +27,30 @@ from core.crop import (
     is_insufficient_resolution,
 )
 from ui.theme import COLORS, CONTROL_ICON_PATHS
+
+
+def _pil_to_qpixmap(image: Image.Image) -> QPixmap:
+    """Convert a PIL image to QPixmap without unnecessary RGBA expansion."""
+    if image.mode == "RGB":
+        raw = image.tobytes("raw", "RGB")
+        qimage = QImage(
+            raw,
+            image.width,
+            image.height,
+            image.width * 3,
+            QImage.Format.Format_RGB888,
+        )
+        return QPixmap.fromImage(qimage.copy())
+    rgba = image.convert("RGBA")
+    raw = rgba.tobytes("raw", "RGBA")
+    qimage = QImage(
+        raw,
+        rgba.width,
+        rgba.height,
+        rgba.width * 4,
+        QImage.Format.Format_RGBA8888,
+    )
+    return QPixmap.fromImage(qimage.copy())
 
 
 class CropView(QWidget):
@@ -55,7 +80,10 @@ class CropView(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
+        self._source_image: Image.Image | None = None
         self._pixmap: QPixmap | None = None
+        self._display_pixmap: QPixmap | None = None
+        self._display_cache_key: tuple[int, int, float] | None = None
         self._image_width = 0.0
         self._image_height = 0.0
         self._crop_box: CropBox | None = None
@@ -94,8 +122,10 @@ class CropView(QWidget):
         return self._pixmap or QPixmap()
 
     def set_image(self, image: Image.Image) -> None:
-        qimage = ImageQt(image.convert("RGBA"))
-        self._pixmap = QPixmap.fromImage(qimage.copy())
+        self._source_image = image
+        self._pixmap = _pil_to_qpixmap(image)
+        self._display_pixmap = None
+        self._display_cache_key = None
         self._image_width = float(image.width)
         self._image_height = float(image.height)
         self._crop_box = None
@@ -126,7 +156,10 @@ class CropView(QWidget):
         self.update()
 
     def clear_image(self) -> None:
+        self._source_image = None
         self._pixmap = None
+        self._display_pixmap = None
+        self._display_cache_key = None
         self._image_width = 0.0
         self._image_height = 0.0
         self._crop_box = None
@@ -134,6 +167,47 @@ class CropView(QWidget):
         self._target_size = None
         self._drag_mode = None
         self.update()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._display_pixmap = None
+        self._display_cache_key = None
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._display_pixmap = None
+            self._display_cache_key = None
+            self.update()
+
+    def _display_pixmap_for(self, image_rect: QRectF) -> QPixmap:
+        assert self._pixmap is not None
+        dpr = max(self.devicePixelRatioF(), 1.0)
+        target_w = max(round(image_rect.width() * dpr), 1)
+        target_h = max(round(image_rect.height() * dpr), 1)
+        key = (target_w, target_h, round(dpr, 3))
+        if self._display_cache_key == key and self._display_pixmap is not None:
+            return self._display_pixmap
+
+        if self._source_image is not None and (
+            target_w < self._source_image.width
+            or target_h < self._source_image.height
+        ):
+            resized = self._source_image.resize(
+                (target_w, target_h), Image.Resampling.LANCZOS
+            )
+            pixmap = _pil_to_qpixmap(resized)
+        else:
+            pixmap = self._pixmap.scaled(
+                target_w,
+                target_h,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        pixmap.setDevicePixelRatio(dpr)
+        self._display_pixmap = pixmap
+        self._display_cache_key = key
+        return pixmap
 
     @property
     def crop_pixel_size(self) -> tuple[int, int] | None:
@@ -188,11 +262,11 @@ class CropView(QWidget):
             return
 
         image_rect = self._image_rect()
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        display_pixmap = self._display_pixmap_for(image_rect)
         painter.drawPixmap(
             image_rect,
-            self._pixmap,
-            QRectF(self._pixmap.rect()),
+            display_pixmap,
+            QRectF(display_pixmap.rect()),
         )
         if self._crop_box is None:
             return

@@ -917,7 +917,8 @@ class MainWindowTests(unittest.TestCase):
 
         self.window.margin_spin.setValue(1)
         self.app.processEvents()
-        self.assertIn("发丝处留白边", self.window.warning_label.text())
+        self.assertEqual(self.window.warning_label.text(), "")
+        self.assertTrue(self.window.warning_label.isHidden())
         self.assertEqual(self.window.warning_label.property("severity"), "")
 
     def test_custom_size_preserves_values_and_disables_orientation_only_in_mode(
@@ -2183,7 +2184,9 @@ class MainWindowTests(unittest.TestCase):
                 self.window.finished_photo.getpixel((0, 0)),
                 (255, 0, 0),
             )
-            self.assertIn("发丝处留白边", self.window.warning_label.text())
+            self.assertEqual(self.window.warning_label.text(), "")
+            self.assertTrue(self.window.warning_label.isHidden())
+            self.assertFalse(hasattr(self.window, "background_hint_label"))
 
             self.window.original_background_radio.setChecked(True)
             self.app.processEvents()
@@ -3051,13 +3054,14 @@ class MainWindowTests(unittest.TestCase):
         self.assertFalse(hasattr(self.window, "count_number_label"))
         self.assertIn("3列×4行", self.window.preview_meta_label.text())
         self.assertEqual(self.window.sheet_preview.objectName(), "paperPreview")
-
-        shadow = self.window.sheet_preview.graphicsEffect()
-        self.assertIsInstance(shadow, QGraphicsDropShadowEffect)
-        self.assertEqual(shadow.blurRadius(), 18.0)
-        self.assertEqual(shadow.offset().x(), 0.0)
-        self.assertEqual(shadow.offset().y(), 3.0)
-        self.assertAlmostEqual(shadow.color().alphaF(), 0.45, places=2)
+        # Paper shadow is painted directly at native Retina DPR rather than
+        # through QGraphicsDropShadowEffect (which downsamples to 1x on Qt).
+        self.assertTrue(self.window.sheet_preview.has_drop_shadow)
+        self.assertIsNone(self.window.sheet_preview.graphicsEffect())
+        self.assertEqual(
+            self.window.sheet_preview.pixmap().devicePixelRatio(),
+            max(self.window.sheet_preview.devicePixelRatioF(), 1.0),
+        )
 
     def drag_crop_box(self, offset: QPointF) -> CropBox:
         crop_rect = self.window.crop_view._crop_rect_widget()
