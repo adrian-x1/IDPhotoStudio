@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
-    QByteArray,
     QEvent,
     QMimeData,
     QPointF,
@@ -32,11 +31,13 @@ from PySide6.QtGui import (
     QFontMetrics,
     QImage,
     QKeySequence,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPaintEvent,
     QPen,
     QPixmap,
+    QRadialGradient,
     QResizeEvent,
     QShowEvent,
     QUndoStack,
@@ -110,14 +111,6 @@ from ui.crop_view import CropView, _pil_to_qpixmap
 from ui.edit_history import EditCommand, EditState
 from ui.export_dialog import AdvancedExportDialog
 from ui.liquid_glass import LiquidGlassSegmentedControl
-from ui.macos_titlebar import (
-    HEADER_HEIGHT,
-    MACOS_TRAFFIC_LIGHT_INSET,
-    apply_macos_unified_titlebar,
-    disable_safe_area_margins,
-    handle_macos_titlebar_mouse_down,
-    prepare_macos_unified_titlebar,
-)
 from ui.matting_worker import MattingWorker
 from ui.printing import PrintOutcome, no_printer_message, print_sheet
 from ui.theme import (
@@ -517,6 +510,190 @@ class ImagePreview(QLabel):
             self._rendered_pixmap,
             QRectF(self._rendered_pixmap.rect()),
         )
+
+
+class StudioEmblem(QWidget):
+    """Compact obsidian-and-gold 2x2 ID-photo grid mark for the top-left header."""
+
+    WIDGET_SIZE = 32
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._hovered = False
+        self.setObjectName("appEmblem")
+        self.setAccessibleName(APP_NAME)
+        self.setToolTip(APP_NAME)
+        self.setFixedSize(self.WIDGET_SIZE, self.WIDGET_SIZE)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def enterEvent(self, event: QEvent) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        body_rect = QRectF(1.0, 1.0, 30.0, 30.0)
+        radius = 8.5
+
+        # Soft grounded shadow directly below the squircle body.
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 125))
+        painter.drawRoundedRect(
+            body_rect.translated(0.0, 0.9).adjusted(0.6, 0.2, -0.6, 0.0),
+            radius,
+            radius,
+        )
+
+        # Obsidian-titanium sculpted glass base.
+        body_path = QPainterPath()
+        body_path.addRoundedRect(body_rect, radius, radius)
+
+        body_grad = QLinearGradient(body_rect.topLeft(), body_rect.bottomRight())
+        body_grad.setColorAt(0.0, QColor("#2A2F3E" if self._hovered else "#252936"))
+        body_grad.setColorAt(0.52, QColor("#1A1D27" if self._hovered else "#171A23"))
+        body_grad.setColorAt(1.0, QColor("#11131B"))
+        painter.fillPath(body_path, body_grad)
+
+        # Subtle warm-gold ambient glow radiating behind the hero tile.
+        painter.save()
+        painter.setClipPath(body_path)
+        glow_center = QPointF(body_rect.left() + 9.5, body_rect.top() + 9.5)
+        glow = QRadialGradient(glow_center, 17.5)
+        glow.setColorAt(0.0, QColor(246, 206, 118, 56 if self._hovered else 38))
+        glow.setColorAt(0.55, QColor(232, 184, 86, 18 if self._hovered else 10))
+        glow.setColorAt(1.0, QColor(232, 184, 86, 0))
+        painter.fillRect(body_rect, glow)
+
+        # Faint top sheen across the upper bezel to suggest curved glass.
+        sheen = QLinearGradient(
+            body_rect.left(),
+            body_rect.top(),
+            body_rect.left(),
+            body_rect.top() + 11.0,
+        )
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 24 if self._hovered else 16))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.fillRect(
+            QRectF(body_rect.left(), body_rect.top(), body_rect.width(), 11.0),
+            sheen,
+        )
+        painter.restore()
+
+        # Inner recessed dark hairline + outer directional metallic specular rim.
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(0, 0, 0, 120), 0.75))
+        painter.drawRoundedRect(
+            body_rect.adjusted(1.0, 1.0, -1.0, -1.0),
+            radius - 1.0,
+            radius - 1.0,
+        )
+        rim_grad = QLinearGradient(body_rect.topLeft(), body_rect.bottomRight())
+        rim_grad.setColorAt(0.0, QColor(255, 255, 255, 130 if self._hovered else 92))
+        rim_grad.setColorAt(0.42, QColor(255, 255, 255, 32 if self._hovered else 22))
+        rim_grad.setColorAt(1.0, QColor(232, 184, 86, 108 if self._hovered else 68))
+        painter.setPen(QPen(rim_grad, 1.0))
+        painter.drawRoundedRect(
+            body_rect.adjusted(0.5, 0.5, -0.5, -0.5),
+            radius - 0.5,
+            radius - 0.5,
+        )
+
+        # 2x2 ID-photo portrait tiles (portrait proportion 6.8 x 8.4).
+        tile_w = 6.8
+        tile_h = 8.4
+        gap_x = 2.4
+        gap_y = 2.2
+        start_x = body_rect.center().x() - (tile_w * 2.0 + gap_x) / 2.0
+        start_y = body_rect.center().y() - (tile_h * 2.0 + gap_y) / 2.0
+        tile_radius = 2.0
+
+        tile_specs = (
+            # Top-left hero tile: brushed champagne gold.
+            (
+                0,
+                0,
+                (
+                    (0.0, QColor("#FEE6A5")),
+                    (0.52, QColor("#E8B856")),
+                    (1.0, QColor("#C18621")),
+                ),
+                QColor(255, 252, 232, 175),
+            ),
+            # Top-right tile: smoked frosted titanium glass.
+            (
+                1,
+                0,
+                (
+                    (0.0, QColor(145, 152, 168, 220)),
+                    (1.0, QColor(90, 96, 112, 205)),
+                ),
+                QColor(255, 255, 255, 68),
+            ),
+            # Bottom-left tile: smoked frosted titanium glass.
+            (
+                0,
+                1,
+                (
+                    (0.0, QColor(145, 152, 168, 220)),
+                    (1.0, QColor(90, 96, 112, 205)),
+                ),
+                QColor(255, 255, 255, 68),
+            ),
+            # Bottom-right tile: brushed alabaster silver-ivory.
+            (
+                1,
+                1,
+                (
+                    (0.0, QColor("#EEF2F9")),
+                    (0.55, QColor("#C4CCD9")),
+                    (1.0, QColor("#949DB0")),
+                ),
+                QColor(255, 255, 255, 155),
+            ),
+        )
+
+        for col, row, stops, catchlight in tile_specs:
+            tile_rect = QRectF(
+                start_x + col * (tile_w + gap_x),
+                start_y + row * (tile_h + gap_y),
+                tile_w,
+                tile_h,
+            )
+            # Micro contact shadow underneath each inlaid tile.
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 105))
+            painter.drawRoundedRect(
+                tile_rect.translated(0.0, 0.55),
+                tile_radius,
+                tile_radius,
+            )
+
+            tile_path = QPainterPath()
+            tile_path.addRoundedRect(tile_rect, tile_radius, tile_radius)
+            grad = QLinearGradient(tile_rect.topLeft(), tile_rect.bottomLeft())
+            for pos, color in stops:
+                grad.setColorAt(pos, color)
+            painter.fillPath(tile_path, grad)
+
+            # Crisp top specular edge catchlight clipped inside the tile.
+            painter.save()
+            painter.setClipPath(tile_path)
+            painter.setPen(QPen(catchlight, 0.75))
+            painter.drawLine(
+                QPointF(tile_rect.left() + 0.8, tile_rect.top() + 0.4),
+                QPointF(tile_rect.right() - 0.8, tile_rect.top() + 0.4),
+            )
+            painter.restore()
 
 
 class GoldCountLabel(QLabel):
@@ -1137,8 +1314,6 @@ class MainWindow(QMainWindow):
                 application.applicationStateChanged.connect(
                     self._restore_hidden_window
                 )
-        self._macos_titlebar_applied = False
-        self._unified_macos_titlebar = prepare_macos_unified_titlebar(self)
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
         self.setMinimumSize(1020, 660)
@@ -1226,7 +1401,6 @@ class MainWindow(QMainWindow):
         self.app_shell = QWidget(self)
         self.app_shell.setObjectName("appShell")
         self.app_shell.setProperty("dragActive", False)
-        disable_safe_area_margins(self.app_shell)
         root = QVBoxLayout(self.app_shell)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -1234,15 +1408,13 @@ class MainWindow(QMainWindow):
         # -- Unified Top Bar -------------------------------------------------
         self.header_panel = QFrame()
         self.header_panel.setObjectName("headerPanel")
-        self.header_panel.setFixedHeight(HEADER_HEIGHT)
+        self.header_panel.setFixedHeight(48)
         header_layout = QHBoxLayout(self.header_panel)
-        left_margin = (
-            MACOS_TRAFFIC_LIGHT_INSET if self._unified_macos_titlebar else 16
-        )
-        # 1px top inset balances the 1px bottom border so every button center
-        # lands at y=26px -- identical to the fused macOS traffic lights.
-        header_layout.setContentsMargins(left_margin, 1, 16, 0)
+        header_layout.setContentsMargins(16, 0, 16, 0)
         header_layout.setSpacing(8)
+
+        self.app_emblem = StudioEmblem()
+        header_layout.addWidget(self.app_emblem, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addStretch(1)
 
         self.undo_button = self._history_button("undo", "撤销")
@@ -3388,20 +3560,6 @@ class MainWindow(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
-
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
-        if self._unified_macos_titlebar and not self._macos_titlebar_applied:
-            self._macos_titlebar_applied = apply_macos_unified_titlebar(self)
-
-    def nativeEvent(self, event_type: QByteArray, message: int) -> object:
-        # Cocoa passes the original NSEvent before Qt queues mouse events.
-        if (
-            self._macos_titlebar_applied
-            and handle_macos_titlebar_mouse_down(int(message), self.header_panel)
-        ):
-            return True, 0
-        return super().nativeEvent(event_type, message)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.hide_on_close:
