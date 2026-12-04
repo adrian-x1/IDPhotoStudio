@@ -1,7 +1,10 @@
 import importlib
 import os
 from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -23,6 +26,61 @@ class MainEntryTests(unittest.TestCase):
             Path(__file__).resolve().parents[1] / "assets" / "models",
         )
         self.assertEqual(os.environ["MODEL_CHECKSUM_DISABLED"], "1")
+
+    def test_import_configures_bundled_matplotlib_cache_on_macos(self) -> None:
+        import main
+
+        with (
+            TemporaryDirectory() as home_dir,
+            patch.dict(os.environ, {"MPLCONFIGDIR": "sentinel"}),
+            patch.object(sys, "_MEIPASS", home_dir, create=True),
+            patch.object(sys, "platform", "darwin"),
+            patch.object(Path, "home", return_value=Path(home_dir)),
+        ):
+            importlib.reload(main)
+
+            cache_dir = Path(home_dir) / "Library" / "Caches" / "IDPhotoStudio" / "matplotlib"
+            self.assertEqual(os.environ["MPLCONFIGDIR"], str(cache_dir))
+            self.assertTrue(cache_dir.is_dir())
+
+    def test_import_configures_bundled_matplotlib_cache_on_windows(self) -> None:
+        import main
+
+        with (
+            TemporaryDirectory() as local_app_data,
+            patch.dict(os.environ, {"MPLCONFIGDIR": "sentinel", "LOCALAPPDATA": local_app_data}),
+            patch.object(sys, "_MEIPASS", local_app_data, create=True),
+            patch.object(sys, "platform", "win32"),
+        ):
+            importlib.reload(main)
+
+            cache_dir = Path(local_app_data) / "IDPhotoStudio" / "matplotlib"
+            self.assertEqual(os.environ["MPLCONFIGDIR"], str(cache_dir))
+            self.assertTrue(cache_dir.is_dir())
+
+    def test_import_preserves_matplotlib_cache_when_running_from_source(self) -> None:
+        import main
+
+        with patch.dict(os.environ, {"MPLCONFIGDIR": "sentinel"}):
+            importlib.reload(main)
+
+            self.assertEqual(os.environ["MPLCONFIGDIR"], "sentinel")
+
+    def test_import_preserves_matplotlib_cache_if_directory_creation_fails(self) -> None:
+        import main
+
+        with (
+            TemporaryDirectory() as home_dir,
+            patch.dict(os.environ, {"MPLCONFIGDIR": "sentinel"}),
+            patch.object(sys, "_MEIPASS", home_dir, create=True),
+            patch.object(sys, "platform", "darwin"),
+            patch.object(Path, "home", return_value=Path(home_dir)),
+            patch.object(Path, "mkdir", side_effect=OSError) as mkdir,
+        ):
+            importlib.reload(main)
+
+            mkdir.assert_called_once_with(parents=True, exist_ok=True)
+            self.assertEqual(os.environ["MPLCONFIGDIR"], "sentinel")
 
     def test_qt_widgets_get_chinese_text_regardless_of_system_locale(self) -> None:
         """The catalogue is loaded by name, not by locale detection.

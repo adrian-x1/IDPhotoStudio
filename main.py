@@ -19,7 +19,34 @@ def _configure_model_environment() -> None:
     os.environ["MODEL_CHECKSUM_DISABLED"] = "1"
 
 
+def _configure_matplotlib_cache() -> None:
+    """Keep the bundled app's Matplotlib font cache across launches.
+
+    PyInstaller's pyi_rth_mplconfig uses a temporary directory for onefile
+    bundles. Our onedir bundle can reuse the font cache across launches.
+    """
+    if getattr(sys, "_MEIPASS", None) is None:
+        return
+
+    if sys.platform == "darwin":
+        cache_root = Path.home() / "Library" / "Caches"
+    elif sys.platform == "win32":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        cache_root = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
+    else:
+        xdg_cache_home = os.environ.get("XDG_CACHE_HOME")
+        cache_root = Path(xdg_cache_home) if xdg_cache_home else Path.home() / ".cache"
+
+    cache_dir = cache_root / "IDPhotoStudio" / "matplotlib"
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    os.environ["MPLCONFIGDIR"] = str(cache_dir)
+
+
 _configure_model_environment()
+_configure_matplotlib_cache()
 
 from PySide6.QtCore import QLibraryInfo, QTranslator  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
