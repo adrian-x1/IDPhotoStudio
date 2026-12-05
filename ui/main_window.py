@@ -125,6 +125,7 @@ from ui.theme import (
     COLORS,
     apply_theme,
     control_icon,
+    has_control_focus_outline,
 )
 
 if TYPE_CHECKING:
@@ -1069,7 +1070,7 @@ class SegmentRadioButton(QRadioButton):
         else:
             text_color = QColor(COLORS["muted_text"])
 
-        if self.hasFocus() and self.isEnabled():
+        if has_control_focus_outline(self) and self.isEnabled():
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QColor(COLORS["focus"]))
             painter.drawRoundedRect(box, self.RADIUS, self.RADIUS)
@@ -1100,7 +1101,7 @@ class SegmentRadioButton(QRadioButton):
                 muted.blueF() + (bright.blueF() - muted.blueF()) * light,
             )
 
-        if self.hasFocus() and self.isEnabled():
+        if has_control_focus_outline(self) and self.isEnabled():
             ring = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QColor(COLORS["focus"]))

@@ -253,6 +253,57 @@ class ThemeTests(unittest.TestCase):
         self.assertIn(theme.COLORS["focus"], theme.APP_STYLESHEET)
         self.assertNotIn("outline: none", theme.APP_STYLESHEET.lower())
 
+    def test_pointer_hides_control_outline_and_keyboard_restores_it(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QVBoxLayout, QWidget
+
+        theme = self.load_theme()
+        application = QApplication.instance() or QApplication([])
+        theme.apply_theme(application)
+        if application.findChild(theme._KeyboardFocusOutline) is None:
+            event_filter = theme._KeyboardFocusOutline(application)
+            self.addCleanup(event_filter.setParent, None)
+            self.addCleanup(application.removeEventFilter, event_filter)
+
+        window = QWidget()
+        self.addCleanup(window.close)
+        layout = QVBoxLayout(window)
+        combo = QComboBox()
+        combo.addItems(["一寸", "二寸"])
+        checkbox = QCheckBox("显示裁剪线")
+        layout.addWidget(combo)
+        layout.addWidget(checkbox)
+        window.show()
+        window.activateWindow()
+        self.assertTrue(QTest.qWaitForWindowActive(window))
+
+        def assert_outline(widget, visible: bool) -> None:
+            self.assertEqual(
+                widget.hasFocus() and bool(widget.property("keyboardFocus")), visible
+            )
+            if sys.platform == "win32":
+                image = widget.grab().toImage()
+                center = image.width() // 2
+                color = QColor(theme.COLORS["focus"])
+                self.assertEqual(image.pixelColor(center, 0) == color, visible)
+
+        checkbox.setFocus()
+        combo.setFocus(Qt.FocusReason.TabFocusReason)
+        assert_outline(combo, True)
+        QTest.mouseClick(checkbox, Qt.MouseButton.LeftButton)
+        self.assertTrue(checkbox.hasFocus())
+        assert_outline(combo, False)
+        assert_outline(checkbox, False)
+
+        QTest.keyClick(checkbox, Qt.Key.Key_Space)
+        assert_outline(checkbox, True)
+        combo.setFocus(Qt.FocusReason.BacktabFocusReason)
+        assert_outline(combo, True)
+        QTest.mouseClick(checkbox, Qt.MouseButton.LeftButton)
+        assert_outline(checkbox, False)
+
     def test_error_states_use_dedicated_non_pure_red_tokens(self) -> None:
         theme = self.load_theme()
 

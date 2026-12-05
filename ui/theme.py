@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPalette, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QWidget
 
 
 # Neutral darkroom palette inspired by Linear and Lightroom:
@@ -144,6 +144,8 @@ def control_icon(name: str) -> QIcon:
     """The named control icon, which fades like text when disabled."""
     return QIcon(_FadingIconEngine(CONTROL_ICON_PATHS[name]))
 
+
+_CONTROL_FOCUS = '[keyboardFocus="true"]:focus' if sys.platform == "win32" else ":focus"
 
 APP_STYLESHEET = f"""
 QWidget {{
@@ -480,7 +482,7 @@ QPushButton[segmentItem="true"]:pressed {{
     background: {COLORS["control_pressed"]};
 }}
 
-QPushButton[segmentItem="true"]:focus {{
+QPushButton[segmentItem="true"]{_CONTROL_FOCUS} {{
     color: {COLORS["text"]};
     border: 1px solid {COLORS["focus"]};
 }}
@@ -578,12 +580,12 @@ QMenu::separator {{
     background: {COLORS["border"]};
 }}
 
-QPushButton:focus,
-QToolButton:focus,
-QComboBox:focus,
 QDoubleSpinBox:focus,
-QRadioButton:focus,
-QCheckBox:focus {{
+QPushButton{_CONTROL_FOCUS},
+QToolButton{_CONTROL_FOCUS},
+QComboBox{_CONTROL_FOCUS},
+QRadioButton{_CONTROL_FOCUS},
+QCheckBox{_CONTROL_FOCUS} {{
     border: 1px solid {COLORS["focus"]};
 }}
 
@@ -852,6 +854,53 @@ QToolTip {{
 """
 
 
+class _KeyboardFocusOutline(QObject):
+    """Track Windows input modality without changing Qt's actual focus."""
+
+    def __init__(self, application: QApplication) -> None:
+        super().__init__(application)
+        self._keyboard = False
+        application.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        match event.type():
+            case QEvent.Type.MouseButtonPress:
+                self._keyboard = False
+                self._update_outline(QApplication.focusWidget())
+            case QEvent.Type.KeyPress:
+                self._keyboard = True
+                self._update_outline(QApplication.focusWidget())
+            case QEvent.Type.FocusIn:
+                reason = event.reason()
+                if reason == Qt.FocusReason.MouseFocusReason:
+                    self._keyboard = False
+                elif reason in (
+                    Qt.FocusReason.TabFocusReason,
+                    Qt.FocusReason.BacktabFocusReason,
+                    Qt.FocusReason.ShortcutFocusReason,
+                ):
+                    self._keyboard = True
+                self._update_outline(watched)
+        return super().eventFilter(watched, event)
+
+    def _update_outline(self, widget: QObject | None) -> None:
+        if not isinstance(widget, (QAbstractButton, QComboBox)):
+            return
+        if bool(widget.property("keyboardFocus")) == self._keyboard:
+            return
+        widget.setProperty("keyboardFocus", self._keyboard)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
+
+
+def has_control_focus_outline(widget: QWidget) -> bool:
+    """Give custom-painted controls the same focus treatment as styled widgets."""
+    return widget.hasFocus() and (
+        sys.platform != "win32" or bool(widget.property("keyboardFocus"))
+    )
+
+
 def apply_theme(application: QApplication) -> None:
     """Apply the shared darkroom theme to the current Qt application."""
     palette = application.palette()
@@ -870,3 +919,5 @@ def apply_theme(application: QApplication) -> None:
         palette.setColor(QPalette.ColorRole.Accent, QColor(COLORS["accent"]))
     application.setPalette(palette)
     application.setStyleSheet(APP_STYLESHEET)
+    if sys.platform == "win32" and application.findChild(_KeyboardFocusOutline) is None:
+        _KeyboardFocusOutline(application)
