@@ -61,8 +61,13 @@ def _get_landmarker() -> FaceLandmarker:
                 raise FileNotFoundError(
                     f"missing bundled face landmarker model: {model_path}"
                 )
+            # The native Windows loader cannot open some Unicode paths.
+            if sys.platform == "win32":
+                model = BaseOptions(model_asset_buffer=model_path.read_bytes())
+            else:
+                model = BaseOptions(model_asset_path=str(model_path))
             options = FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=str(model_path)),
+                base_options=model,
                 num_faces=5,
                 output_face_blendshapes=False,
                 output_facial_transformation_matrixes=True,

@@ -282,6 +282,22 @@ class FaceDetectionIntegrationTests(unittest.TestCase):
             Path(bundle_root) / "assets" / "models" / "face_landmarker.task",
         )
 
+    def test_windows_passes_model_bytes_to_mediapipe(self) -> None:
+        with TemporaryDirectory(prefix="证件照") as folder:
+            model_path = Path(folder) / "face_landmarker.task"
+            model_path.write_bytes(b"model data")
+            with (
+                patch.object(self.detect_module.sys, "platform", "win32"),
+                patch.object(self.detect_module, "_resolve_model_path", return_value=model_path),
+                patch.object(self.detect_module, "_landmarker", None),
+                patch.object(self.detect_module.FaceLandmarker, "create_from_options") as create,
+            ):
+                self.detect_module._get_landmarker()
+
+        model = create.call_args.args[0].base_options
+        self.assertIsNone(model.model_asset_path)
+        self.assertEqual(model.model_asset_buffer, b"model data")
+
     def test_blank_image_returns_none(self) -> None:
         blank_rgb = self.np.zeros((480, 640, 3), dtype=self.np.uint8)
 
