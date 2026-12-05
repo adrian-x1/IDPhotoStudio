@@ -67,7 +67,7 @@ macOS 再打 DMG：
 bash scripts/make_dmg.sh v1.0.0
 ```
 
-Windows 再打安装器（需要 [Inno Setup 6](https://jrsoftware.org/isdl.php)）：
+Windows 再打安装器（需要 [Inno Setup 6.7](https://jrsoftware.org/isdl.php)）。简体中文语言文件随源码提供，来自 [Zhenghan Yang 的翻译项目](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation/tree/d693418de99d9a2a9e39bda671536b46e68da0ea)，许可位于 `installer/languages/`。
 
 ```
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.0 installer\windows.iss

@@ -57,7 +57,7 @@
 
 ### Windows（x64）
 
-下载 `IDPhotoStudio-x.y.z-Windows-x64-Setup.exe`，双击一路下一步。安装需要管理员权限。
+下载并打开 `IDPhotoStudio-x.y.z-Windows-x64-Setup.exe`。首次安装时，可输入路径或点击「浏览」选择安装位置，也可以勾选创建桌面快捷方式。安装需要管理员权限。
 
 SmartScreen 可能提示「未知发布者」，点「更多信息 → 仍要运行」即可。同样是没做代码签名的缘故。
 
