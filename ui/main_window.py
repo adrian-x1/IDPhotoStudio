@@ -2347,6 +2347,13 @@ class MainWindow(QMainWindow):
             message.exec()
         elif outcome is PrintOutcome.CANCELLED:
             self.status_label.setText("已取消打印")
+        elif outcome is PrintOutcome.NO_4R_PRINTER:
+            self.status_label.setText("没有可用的 6 寸相纸打印机")
+            QMessageBox.information(
+                self,
+                "没有可用的 6 寸相纸打印机",
+                "请添加支持 4R／4×6 英寸相纸的打印机，或选择「导出 › 6 寸相纸 › 导出 PDF」。",
+            )
         elif outcome is PrintOutcome.PAPER_MISMATCH:
             self.status_label.setText("纸张尺寸或方向不匹配")
             width_mm = self.sheet_layout.paper_width_mm

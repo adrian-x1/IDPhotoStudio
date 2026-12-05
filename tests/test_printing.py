@@ -1,17 +1,18 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QSize, QSizeF
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, QSizeF
 from PySide6.QtGui import QColorSpace, QPageLayout, QPageSize, QPainter
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel
 
 from core.layout import LayoutResult, solve_layout
 from core.units import mm_to_px
@@ -23,6 +24,11 @@ class PrintingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        platform = patch("ui.printing.sys", SimpleNamespace(platform="darwin"))
+        platform.start()
+        self.addCleanup(platform.stop)
 
     def print_to_pdf(
         self,
@@ -55,9 +61,14 @@ class PrintingTests(unittest.TestCase):
             return print_sheet(sheet, layout)
 
     def assert_pdf_page(self, path: Path, width_pt: int, height_pt: int) -> None:
+        # Loading from memory avoids keeping a Windows handle to the temp file.
+        buffer = QBuffer()
+        buffer.setData(QByteArray(path.read_bytes()))
+        self.assertTrue(buffer.open(QIODevice.OpenModeFlag.ReadOnly))
         document = QPdfDocument(self.app)
         try:
-            self.assertIs(document.load(str(path)), QPdfDocument.Error.None_)
+            document.load(buffer)
+            self.assertIs(document.error(), QPdfDocument.Error.None_)
             self.assertEqual(document.pageCount(), 1)
             size = document.pagePointSize(0)
             self.assertAlmostEqual(size.width(), width_pt, delta=0.5)
@@ -67,6 +78,62 @@ class PrintingTests(unittest.TestCase):
         finally:
             document.close()
             document.deleteLater()
+
+    def test_windows_selects_driver_4x6_paper_before_its_native_dialog(self) -> None:
+        sheet = Image.new("RGB", (1795, 1205), "white")
+        layout = solve_layout(55, 84)
+        a4 = QPageSize(QPageSize.PageSizeId.A4)
+        four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
+        office = MagicMock(spec=QPrinterInfo)
+        office.supportedPageSizes.return_value = [a4]
+        office.supportsCustomPageSizes.return_value = False
+        photo = MagicMock(spec=QPrinterInfo)
+        photo.supportedPageSizes.return_value = [a4, four_by_six]
+        photo.printerName.return_value = "Photo Printer"
+        photo.isDefault.return_value = True
+
+        def accept_preset(dialog: QDialog) -> QDialog.DialogCode:
+            self.assertEqual(dialog.windowTitle(), "打印 6 寸相纸")
+            self.assertIn("152 × 102 mm · 横向", dialog.findChildren(QLabel)[1].text())
+            printers = dialog.findChild(QComboBox)
+            self.assertEqual(printers.count(), 1)
+            self.assertEqual(printers.currentText(), "Photo Printer")
+            return QDialog.DialogCode.Accepted
+
+        with (
+            patch("ui.printing.sys.platform", "win32"),
+            patch.object(QPrinterInfo, "availablePrinters", return_value=[office, photo]),
+            patch.object(QDialog, "exec", accept_preset),
+            patch("ui.printing.QPrinter") as printer_class,
+            patch("ui.printing.QPrintDialog") as native_dialog,
+        ):
+            def check_native(printer, parent):
+                printer.setPageSize.assert_called_once_with(four_by_six)
+                printer.setPageOrientation.assert_called_once_with(
+                    QPageLayout.Orientation.Landscape
+                )
+                return MagicMock(exec=MagicMock(return_value=QDialog.DialogCode.Rejected))
+
+            native_dialog.side_effect = check_native
+            self.assertIs(print_sheet(sheet, layout), PrintOutcome.CANCELLED)
+            printer_class.assert_called_once_with(
+                photo, printer_class.PrinterMode.HighResolution
+            )
+            native_dialog.assert_called_once()
+
+    def test_windows_skips_native_dialog_with_only_incompatible_paper(self) -> None:
+        office = MagicMock(spec=QPrinterInfo)
+        office.supportedPageSizes.return_value = [QPageSize(QPageSize.PageSizeId.A4)]
+        office.supportsCustomPageSizes.return_value = False
+
+        with (
+            patch("ui.printing.sys.platform", "win32"),
+            patch.object(QPrinterInfo, "availablePrinters", return_value=[office]),
+            patch("ui.printing.QPrintDialog") as native_dialog,
+        ):
+            outcome = print_sheet(Image.new("RGB", (1205, 1795)), solve_layout(25, 35))
+        self.assertIs(outcome, PrintOutcome.NO_4R_PRINTER)
+        native_dialog.assert_not_called()
 
     def test_reports_no_printer_without_opening_a_dialog(self) -> None:
         sheet = Image.new("RGB", (1205, 1795), "white")
