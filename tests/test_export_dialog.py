@@ -5,16 +5,12 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QDialog
 
 from core.export import estimate_export_bytes, resample_to_dpi
 from core.units import px_to_mm
-from ui.export_dialog import (
-    BYTES_PER_LIMIT_KB,
-    ESTIMATE_DEBOUNCE_MS,
-    AdvancedExportDialog,
-)
+from ui.export_dialog import BYTES_PER_LIMIT_KB, AdvancedExportDialog
 
 
 class AdvancedExportDialogTests(unittest.TestCase):
@@ -108,6 +104,10 @@ class AdvancedExportDialogTests(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
         return dialog
 
+    def wait_for_estimate(self, dialog: AdvancedExportDialog) -> None:
+        timeout = QSignalSpy(dialog._estimate_timer.timeout)
+        self.assertTrue(timeout.wait(5000), "The export estimate timer did not fire")
+
     def test_size_limit_picks_the_quality_and_takes_over_the_slider(
         self,
     ) -> None:
@@ -117,7 +117,7 @@ class AdvancedExportDialogTests(unittest.TestCase):
         self.assertFalse(dialog.quality_slider.isEnabled())
         self.assertEqual(dialog.quality_value_label.text(), "自动")
 
-        QTest.qWait(ESTIMATE_DEBOUNCE_MS + 50)
+        self.wait_for_estimate(dialog)
         options = dialog.options()
 
         self.assertEqual(options.max_kilobytes, 50)
@@ -140,7 +140,7 @@ class AdvancedExportDialogTests(unittest.TestCase):
         dialog = self.noisy_dialog()
         dialog.size_limit_check.setChecked(True)
         dialog.size_limit_spin.setValue(5)
-        QTest.qWait(ESTIMATE_DEBOUNCE_MS + 50)
+        self.wait_for_estimate(dialog)
 
         self.assertEqual(dialog.estimate_value_label.text(), "最低质量也超出上限")
         self.assertFalse(dialog.save_button.isEnabled())
@@ -195,8 +195,7 @@ class AdvancedExportDialogTests(unittest.TestCase):
             self.assertTrue(self.dialog._estimate_timer.isActive())
             self.assertEqual(self.dialog.estimate_value_label.text(), "正在估算…")
 
-            QTest.qWait(ESTIMATE_DEBOUNCE_MS + 50)
-            self.app.processEvents()
+            self.wait_for_estimate(self.dialog)
 
         resample.assert_called_once_with(
             self.photo,
