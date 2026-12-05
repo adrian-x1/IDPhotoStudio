@@ -138,6 +138,7 @@ APP_NAME = "ID Photo Studio"
 CUSTOM_SPEC_LABEL = "自定义尺寸"
 CUSTOM_PIXEL_SPEC_LABEL = "自定义像素"
 SPEC_PREFERENCE_KEY = "photo/lastSpec"
+PRINTER_PREFERENCE_KEY = "print/lastPrinter"
 CUSTOM_SIZE_LIMITS = {
     "mm": (CUSTOM_SIZE_MIN_MM, CUSTOM_SIZE_MAX_MM),
     "px": (CUSTOM_SIZE_MIN_PX, CUSTOM_SIZE_MAX_PX),
@@ -2342,7 +2343,16 @@ class MainWindow(QMainWindow):
         if self.sheet_image is None or self.sheet_layout is None:
             return
         self._ensure_full_quality_layout()
-        outcome = print_sheet(self.sheet_image, self.sheet_layout, self)
+        preferred = ""
+        if self._settings is not None:
+            preferred = self._settings.value(PRINTER_PREFERENCE_KEY, "", type=str)
+        outcome = print_sheet(
+            self.sheet_image,
+            self.sheet_layout,
+            self,
+            preferred_printer=preferred,
+            remember_printer=self._remember_printer,
+        )
         if outcome is PrintOutcome.NO_PRINTER:
             self.status_label.setText("没有可用打印机")
             message = QMessageBox(self)
@@ -2353,22 +2363,13 @@ class MainWindow(QMainWindow):
             message.exec()
         elif outcome is PrintOutcome.CANCELLED:
             self.status_label.setText("已取消打印")
-        elif outcome is PrintOutcome.NO_4R_PRINTER:
-            self.status_label.setText("没有可用的 6 寸相纸打印机")
-            QMessageBox.information(
-                self,
-                "没有可用的 6 寸相纸打印机",
-                "请添加支持 4R／4×6 英寸相纸的打印机，或选择「导出 › 6 寸相纸 › 导出 PDF」。",
-            )
         elif outcome is PrintOutcome.PAPER_MISMATCH:
-            self.status_label.setText("纸张尺寸或方向不匹配")
-            width_mm = self.sheet_layout.paper_width_mm
-            height_mm = self.sheet_layout.paper_height_mm
-            orientation = "横向" if width_mm > height_mm else "纵向"
+            self.status_label.setText("纸张太小，未打印")
             QMessageBox.warning(
                 self,
-                "纸张尺寸或方向不匹配",
-                f"请在打印设置中选择 4R（{width_mm:g} × {height_mm:g} mm，{orientation}）后重试。",
+                "纸张太小，未打印",
+                "所选纸张放不下 6 寸相纸（4R，102 × 152 mm）。"
+                "请在打印设置里选择 4R／4×6 英寸或更大的纸张后重试，照片始终按原尺寸打印。",
             )
         elif outcome is PrintOutcome.FAILED:
             self.status_label.setText("打印失败")
@@ -2379,6 +2380,13 @@ class MainWindow(QMainWindow):
             )
         elif outcome is PrintOutcome.PRINTED:
             self.status_label.setText("打印任务已提交给打印系统")
+
+    def _remember_printer(self, name: str) -> None:
+        if self._settings is None:
+            return
+        if self._settings.value(PRINTER_PREFERENCE_KEY) != name:
+            self._settings.setValue(PRINTER_PREFERENCE_KEY, name)
+            self._settings.sync()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if _first_supported_local_image(event.mimeData()) is not None:

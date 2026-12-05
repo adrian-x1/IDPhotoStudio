@@ -1876,6 +1876,8 @@ class MainWindowTests(unittest.TestCase):
                 self.window.sheet_image,
                 self.window.sheet_layout,
                 self.window,
+                preferred_printer="",
+                remember_printer=self.window._remember_printer,
             )
 
     def test_colored_background_only_restarts_matting_after_crop_release(self) -> None:
@@ -1989,6 +1991,34 @@ class MainWindowTests(unittest.TestCase):
         with patch("ui.main_window.detect_face", return_value=self.detection):
             self.assertTrue(reopened.load_image(self.image_path))
         self.assertEqual(reopened.sheet_layout, solve_layout(35, 49))
+
+    def test_print_preselects_the_last_printer_that_printed(self) -> None:
+        path = str(Path(self.temp_dir.name) / "preferences.ini")
+        first = MainWindow(settings=QSettings(path, QSettings.Format.IniFormat))
+        self.addCleanup(first.close)
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.assertTrue(first.load_image(self.image_path))
+
+        def printed(*args, preferred_printer, remember_printer):
+            self.assertEqual(preferred_printer, "")
+            remember_printer("Photo Printer")
+            return PrintOutcome.PRINTED
+
+        with patch("ui.main_window.print_sheet", side_effect=printed):
+            first.print_button.click()
+        first.close()
+
+        reopened = MainWindow(settings=QSettings(path, QSettings.Format.IniFormat))
+        self.addCleanup(reopened.close)
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.assertTrue(reopened.load_image(self.image_path))
+        with patch(
+            "ui.main_window.print_sheet", return_value=PrintOutcome.CANCELLED
+        ) as print_sheet:
+            reopened.print_button.click()
+        self.assertEqual(
+            print_sheet.call_args.kwargs["preferred_printer"], "Photo Printer"
+        )
 
     def test_custom_spec_remembers_its_dimensions_when_reopened(self) -> None:
         path = str(Path(self.temp_dir.name) / "preferences.ini")
@@ -3109,8 +3139,9 @@ class MainWindowTests(unittest.TestCase):
         cases = (
             (
                 PrintOutcome.PAPER_MISMATCH,
-                "纸张尺寸或方向不匹配",
-                "请在打印设置中选择 4R（102 × 152 mm，纵向）后重试。",
+                "纸张太小，未打印",
+                "所选纸张放不下 6 寸相纸（4R，102 × 152 mm）。"
+                "请在打印设置里选择 4R／4×6 英寸或更大的纸张后重试，照片始终按原尺寸打印。",
             ),
             (
                 PrintOutcome.FAILED,

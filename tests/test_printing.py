@@ -8,11 +8,11 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, QSizeF
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QMarginsF, QSize, QSizeF
 from PySide6.QtGui import QColorSpace, QPageLayout, QPageSize, QPainter
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel
+from PySide6.QtWidgets import QApplication, QDialog
 
 from core.layout import LayoutResult, solve_layout
 from core.units import mm_to_px
@@ -37,8 +37,9 @@ class PrintingTests(unittest.TestCase):
         *,
         page_size: QPageSize | None = None,
         orientation: QPageLayout.Orientation | None = None,
+        sheet: Image.Image | None = None,
     ) -> PrintOutcome:
-        sheet = Image.new(
+        sheet = sheet or Image.new(
             "RGB",
             (mm_to_px(layout.paper_width_mm), mm_to_px(layout.paper_height_mm)),
             (67, 142, 219),
@@ -55,7 +56,7 @@ class PrintingTests(unittest.TestCase):
             return QDialog.DialogCode.Accepted
 
         with (
-            patch.object(QPrinterInfo, "availablePrinters", return_value=[object()]),
+            patch.object(QPrinterInfo, "availablePrinters", return_value=[QPrinterInfo()]),
             patch.object(QPrintDialog, "exec", accept_dialog),
         ):
             return print_sheet(sheet, layout)
@@ -79,61 +80,120 @@ class PrintingTests(unittest.TestCase):
             document.close()
             document.deleteLater()
 
-    def test_windows_selects_driver_4x6_paper_before_its_native_dialog(self) -> None:
-        sheet = Image.new("RGB", (1795, 1205), "white")
-        layout = solve_layout(55, 84)
-        a4 = QPageSize(QPageSize.PageSizeId.A4)
-        four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
-        office = MagicMock(spec=QPrinterInfo)
-        office.supportedPageSizes.return_value = [a4]
-        office.supportsCustomPageSizes.return_value = False
-        photo = MagicMock(spec=QPrinterInfo)
-        photo.supportedPageSizes.return_value = [a4, four_by_six]
-        photo.printerName.return_value = "Photo Printer"
-        photo.isDefault.return_value = True
+    def fake_printer(
+        self,
+        name: str,
+        pages: list[QPageSize],
+        *,
+        default: bool = False,
+    ) -> MagicMock:
+        device = MagicMock(spec=QPrinterInfo)
+        device.isNull.return_value = False
+        device.printerName.return_value = name
+        device.supportedPageSizes.return_value = pages
+        device.supportsCustomPageSizes.return_value = False
+        device.isDefault.return_value = default
+        return device
 
-        def accept_preset(dialog: QDialog) -> QDialog.DialogCode:
-            self.assertEqual(dialog.windowTitle(), "打印 6 寸相纸")
-            self.assertIn("152 × 102 mm · 横向", dialog.findChildren(QLabel)[1].text())
-            printers = dialog.findChild(QComboBox)
-            self.assertEqual(printers.count(), 1)
-            self.assertEqual(printers.currentText(), "Photo Printer")
-            return QDialog.DialogCode.Accepted
-
+    def open_native_dialog(
+        self,
+        devices: list[MagicMock],
+        *,
+        preferred: str = "",
+        layout: LayoutResult | None = None,
+    ) -> tuple[MagicMock, MagicMock]:
+        """Run print_sheet up to a cancelled native dialog."""
+        layout = layout or solve_layout(55, 84)
         with (
-            patch("ui.printing.sys.platform", "win32"),
-            patch.object(QPrinterInfo, "availablePrinters", return_value=[office, photo]),
-            patch.object(QDialog, "exec", accept_preset),
+            patch.object(QPrinterInfo, "availablePrinters", return_value=devices),
             patch("ui.printing.QPrinter") as printer_class,
             patch("ui.printing.QPrintDialog") as native_dialog,
         ):
-            def check_native(printer, parent):
+            native_dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+            outcome = print_sheet(
+                Image.new("RGB", (1795, 1205)), layout, preferred_printer=preferred
+            )
+        self.assertIs(outcome, PrintOutcome.CANCELLED)
+        native_dialog.assert_called_once()
+        return printer_class, printer_class.return_value
+
+    def test_opens_one_native_dialog_preset_to_the_photo_printers_4x6_paper(
+        self,
+    ) -> None:
+        a4 = QPageSize(QPageSize.PageSizeId.A4)
+        four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
+        office = self.fake_printer("Office", [a4], default=True)
+        photo = self.fake_printer("Photo Printer", [a4, four_by_six])
+
+        for platform in ("win32", "darwin"):
+            with self.subTest(platform=platform), patch(
+                "ui.printing.sys.platform", platform
+            ):
+                printer_class, printer = self.open_native_dialog([office, photo])
+                printer_class.assert_called_once_with(
+                    photo, printer_class.PrinterMode.HighResolution
+                )
                 printer.setPageSize.assert_called_once_with(four_by_six)
                 printer.setPageOrientation.assert_called_once_with(
                     QPageLayout.Orientation.Landscape
                 )
-                return MagicMock(exec=MagicMock(return_value=QDialog.DialogCode.Rejected))
 
-            native_dialog.side_effect = check_native
-            self.assertIs(print_sheet(sheet, layout), PrintOutcome.CANCELLED)
-            printer_class.assert_called_once_with(
-                photo, printer_class.PrinterMode.HighResolution
-            )
-            native_dialog.assert_called_once()
+    def test_preselects_the_last_used_printer_when_still_available(self) -> None:
+        a4 = QPageSize(QPageSize.PageSizeId.A4)
+        four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
+        office = self.fake_printer("Office", [a4], default=True)
+        photo = self.fake_printer("Photo Printer", [four_by_six])
 
-    def test_windows_skips_native_dialog_with_only_incompatible_paper(self) -> None:
-        office = MagicMock(spec=QPrinterInfo)
-        office.supportedPageSizes.return_value = [QPageSize(QPageSize.PageSizeId.A4)]
-        office.supportsCustomPageSizes.return_value = False
+        printer_class, _ = self.open_native_dialog([photo, office], preferred="Office")
+        self.assertIs(printer_class.call_args.args[0], office)
+
+        printer_class, _ = self.open_native_dialog([photo, office], preferred="Gone")
+        self.assertIs(printer_class.call_args.args[0], photo)
+
+    def test_opens_native_dialog_even_without_4r_paper(self) -> None:
+        office = self.fake_printer("Office", [QPageSize(QPageSize.PageSizeId.A4)])
+        _, printer = self.open_native_dialog([office])
+        printer.setPageSize.assert_not_called()
+        printer.setPageOrientation.assert_called_once()
+
+    def test_reapplies_4r_when_the_user_switches_printers_in_the_dialog(self) -> None:
+        a4 = QPageSize(QPageSize.PageSizeId.A4)
+        four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
+        office = self.fake_printer("Office", [a4], default=True)
+        photo = self.fake_printer("Photo Printer", [a4, four_by_six])
+        names = ["Office"]
+
+        def switch_printer() -> QDialog.DialogCode:
+            names[0] = "Photo Printer"
+            return QDialog.DialogCode.Accepted
 
         with (
-            patch("ui.printing.sys.platform", "win32"),
             patch.object(QPrinterInfo, "availablePrinters", return_value=[office]),
+            patch.object(QPrinterInfo, "printerInfo", return_value=photo) as lookup,
+            patch("ui.printing.QPrinter") as printer_class,
             patch("ui.printing.QPrintDialog") as native_dialog,
+            patch("ui.printing.QPainter") as painter_class,
         ):
-            outcome = print_sheet(Image.new("RGB", (1205, 1795)), solve_layout(25, 35))
-        self.assertIs(outcome, PrintOutcome.NO_4R_PRINTER)
-        native_dialog.assert_not_called()
+            printer = printer_class.return_value
+            printer.printerName.side_effect = lambda: names[0]
+            printer.pageLayout.return_value = QPageLayout(
+                a4, QPageLayout.Orientation.Portrait, QMarginsF()
+            )
+            printer.resolution.return_value = 300
+            printer.printerState.return_value = QPrinter.PrinterState.Idle
+            native_dialog.return_value.exec.side_effect = switch_printer
+            painter_class.RenderHint = QPainter.RenderHint
+            remembered = []
+            outcome = print_sheet(
+                Image.new("RGB", (1205, 1795)),
+                solve_layout(25, 35),
+                remember_printer=remembered.append,
+            )
+
+        self.assertIs(outcome, PrintOutcome.PRINTED)
+        lookup.assert_called_once_with("Photo Printer")
+        self.assertEqual(printer.setPageSize.call_args.args, (four_by_six,))
+        self.assertEqual(remembered, ["Photo Printer"])
 
     def test_reports_no_printer_without_opening_a_dialog(self) -> None:
         sheet = Image.new("RGB", (1205, 1795), "white")
@@ -180,7 +240,7 @@ class PrintingTests(unittest.TestCase):
         with (
             patch(
                 "ui.printing.QPrinterInfo.availablePrinters",
-                return_value=[object()],
+                return_value=[QPrinterInfo()],
             ),
             patch.object(
                 QPrintDialog,
@@ -201,7 +261,7 @@ class PrintingTests(unittest.TestCase):
         with (
             patch(
                 "ui.printing.QPrinterInfo.availablePrinters",
-                return_value=[object()],
+                return_value=[QPrinterInfo()],
             ),
             patch("ui.printing.QPrinter") as printer_class,
             patch("ui.printing.QPrintDialog") as dialog_class,
@@ -235,7 +295,7 @@ class PrintingTests(unittest.TestCase):
                 with (
                     patch(
                         "ui.printing.QPrinterInfo.availablePrinters",
-                        return_value=[object()],
+                        return_value=[QPrinterInfo()],
                     ),
                     patch.object(
                         QPrintDialog,
@@ -312,25 +372,65 @@ class PrintingTests(unittest.TestCase):
                     self.assertIs(outcome, PrintOutcome.PRINTED)
                     self.assert_pdf_page(path, *page_points)
 
-    def test_rejects_a4_selected_in_the_dialog_without_writing_pdf(self) -> None:
+    def test_prints_on_larger_paper_at_actual_size_without_scaling(self) -> None:
         layout = solve_layout(25, 35)
         with TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "a4.pdf"
             outcome = self.print_to_pdf(
                 path, layout, page_size=QPageSize(QPageSize.PageSizeId.A4)
             )
+            self.assertIs(outcome, PrintOutcome.PRINTED)
+            self.assert_pdf_page(path, 595, 842)
+            buffer = QBuffer()
+            buffer.setData(QByteArray(path.read_bytes()))
+            self.assertTrue(buffer.open(QIODevice.OpenModeFlag.ReadOnly))
+            document = QPdfDocument(self.app)
+            try:
+                document.load(buffer)
+                page = document.render(0, QSize(210, 297))
+                # 102 x 152 mm centred on A4 leaves about 54 mm white each side.
+                self.assertLess(page.pixelColor(30, 148).blue(), 50)  # unpainted
+                self.assertGreater(page.pixelColor(60, 148).blue(), 200)
+            finally:
+                document.close()
+                document.deleteLater()
+
+    def test_rejects_paper_smaller_than_4r_without_writing_pdf(self) -> None:
+        layout = solve_layout(25, 35)
+        three_r = QPageSize(QSizeF(89, 127), QPageSize.Unit.Millimeter, "3R")
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "3r.pdf"
+            outcome = self.print_to_pdf(path, layout, page_size=three_r)
             self.assertIs(outcome, PrintOutcome.PAPER_MISMATCH)
             self.assertFalse(path.exists())
 
-    def test_rejects_wrong_orientation_without_writing_pdf(self) -> None:
+    def test_turns_the_sheet_when_the_dialog_flips_the_orientation(self) -> None:
         layout = solve_layout(25, 35)
+        sheet = Image.new("RGB", (1205, 1795), (67, 142, 219))
+        sheet.paste((220, 30, 30), (0, 0, 1205, 180))  # red strip at the top
         with TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "wrong-orientation.pdf"
+            path = Path(temp_dir) / "turned.pdf"
             outcome = self.print_to_pdf(
-                path, layout, orientation=QPageLayout.Orientation.Landscape
+                path,
+                layout,
+                orientation=QPageLayout.Orientation.Landscape,
+                sheet=sheet,
             )
-            self.assertIs(outcome, PrintOutcome.PAPER_MISMATCH)
-            self.assertFalse(path.exists())
+            self.assertIs(outcome, PrintOutcome.PRINTED)
+            self.assert_pdf_page(path, 431, 289)
+            buffer = QBuffer()
+            buffer.setData(QByteArray(path.read_bytes()))
+            self.assertTrue(buffer.open(QIODevice.OpenModeFlag.ReadOnly))
+            document = QPdfDocument(self.app)
+            try:
+                document.load(buffer)
+                page = document.render(0, QSize(152, 102))
+                # Turned clockwise: the top strip ends up on the right edge.
+                self.assertGreater(page.pixelColor(150, 51).red(), 180)
+                self.assertGreater(page.pixelColor(2, 51).blue(), 180)
+            finally:
+                document.close()
+                document.deleteLater()
 
     def test_reports_failure_when_the_pdf_parent_directory_does_not_exist(self) -> None:
         layout = solve_layout(25, 35)
