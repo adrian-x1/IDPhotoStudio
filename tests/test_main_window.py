@@ -3160,17 +3160,30 @@ class MainWindowTests(unittest.TestCase):
         ]
         self.assertLessEqual(max(radio_widths) - min(radio_widths), 1)
 
-        # Preview switcher toggles cleanly between 4R sheet and single photo.
-        self.assertEqual(self.window.preview_stack.currentIndex(), 0)
-        self.window.single_tab_radio.click()
-        self.app.processEvents()
-        self.assertEqual(self.window.preview_stack.currentIndex(), 1)
-        self.window.sheet_tab_radio.click()
-        self.app.processEvents()
-        self.assertEqual(self.window.preview_stack.currentIndex(), 0)
+    def test_single_photo_preview_is_leftmost_and_selected_by_default(self) -> None:
+        single_tab = self.window.single_tab_radio
+        sheet_tab = self.window.sheet_tab_radio
+        stack = self.window.preview_stack
+        self.assertLess(single_tab.x(), sheet_tab.x())
+        self.assertTrue(single_tab.isChecked())
+        self.assertIs(stack.currentWidget(), self.window.crop_preview)
+
+        self.assertTrue(self.load_portrait())
+        self.assertIs(stack.currentWidget(), self.window.crop_preview)
+        self.assertFalse(self.window.crop_preview.pixmap().isNull())
+        self.assertIn("25 × 35 mm", self.window.preview_meta_label.text())
+
+        QTest.mouseClick(sheet_tab, Qt.MouseButton.LeftButton)
+        self.assertIs(stack.currentWidget(), self.window.sheet_preview)
+        self.assertIn("102 × 152 mm", self.window.preview_meta_label.text())
+
+        QTest.mouseClick(single_tab, Qt.MouseButton.LeftButton)
+        self.assertIs(stack.currentWidget(), self.window.crop_preview)
+        self.assertIn("25 × 35 mm", self.window.preview_meta_label.text())
 
     def test_sheet_count_is_integrated_inline_with_sheet_preview(self) -> None:
         self.assertTrue(self.load_portrait())
+        self.window.sheet_tab_radio.click()
 
         self.assertEqual(self.window.count_label.text(), "共 12 张")
         self.assertFalse(self.window.count_label.isHidden())

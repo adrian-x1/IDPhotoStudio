@@ -1710,7 +1710,7 @@ class MainWindow(QMainWindow):
         inspector_layout.setContentsMargins(16, 14, 16, 14)
         inspector_layout.setSpacing(10)
 
-        # 1) Live Output Preview (6-inch 4R sheet / single photo tabs + pill)
+        # 1) Live Output Preview (single photo / 6-inch 4R sheet)
         self.preview_mode_control = LiquidGlassSegmentedControl()
         self.preview_mode_control.setObjectName("previewModeSelector")
         self.preview_mode_control.setProperty("segmentedControl", True)
@@ -1722,17 +1722,16 @@ class MainWindow(QMainWindow):
         preview_mode_layout.setSpacing(0)
 
         self.preview_mode_group = QButtonGroup(self)
-        self.sheet_tab_radio = SegmentRadioButton("6 寸相纸")
-        self.sheet_tab_radio.setAccessibleName("预览 6 寸相纸排版")
         self.single_tab_radio = SegmentRadioButton("成品单张")
         self.single_tab_radio.setAccessibleName("预览成品单张证件照")
-        for radio in (self.sheet_tab_radio, self.single_tab_radio):
+        self.sheet_tab_radio = SegmentRadioButton("6 寸相纸")
+        self.sheet_tab_radio.setAccessibleName("预览 6 寸相纸排版")
+        preview_buttons = (self.single_tab_radio, self.sheet_tab_radio)
+        for radio in preview_buttons:
             self.preview_mode_group.addButton(radio)
             preview_mode_layout.addWidget(radio, 1)
-        self.sheet_tab_radio.setChecked(True)
-        self.preview_mode_control.set_buttons(
-            (self.sheet_tab_radio, self.single_tab_radio)
-        )
+        self.single_tab_radio.setChecked(True)
+        self.preview_mode_control.set_buttons(preview_buttons)
 
         self.count_label = GoldCountLabel(EMPTY_COUNT_TEXT)
 
@@ -1758,15 +1757,15 @@ class MainWindow(QMainWindow):
         self.preview_well.setObjectName("previewWell")
         self.preview_well.setMinimumHeight(110)
         self.preview_stack = QStackedWidget()
-        self.preview_stack.addWidget(self.sheet_preview)
         self.preview_stack.addWidget(self.crop_preview)
+        self.preview_stack.addWidget(self.sheet_preview)
         preview_well_layout = QVBoxLayout(self.preview_well)
         preview_well_layout.setContentsMargins(10, 10, 10, 10)
         preview_well_layout.setSpacing(0)
         preview_well_layout.addWidget(self.preview_stack, 1)
         inspector_layout.addWidget(self.preview_well, 1)
 
-        self.preview_meta_label = QLabel("102 × 152 mm (4R)")
+        self.preview_meta_label = QLabel()
         self.preview_meta_label.setObjectName("previewMeta")
         self.preview_meta_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         inspector_layout.addWidget(self.preview_meta_label)
@@ -2876,7 +2875,7 @@ class MainWindow(QMainWindow):
             max((right - left) * sx, 1.0),
             max((bottom - top) * sy, 1.0),
         )
-        if self.preview_stack.currentIndex() == 1:
+        if self.preview_stack.currentWidget() is self.crop_preview:
             self.crop_preview.set_live_crop(pixmap, crop_rect)
             return
         if self.sheet_layout is not None:
@@ -3458,9 +3457,12 @@ class MainWindow(QMainWindow):
     def _on_preview_tab_toggled(self, checked: bool) -> None:
         if not checked:
             return
-        index = 1 if self.single_tab_radio.isChecked() else 0
-        self.preview_stack.setCurrentIndex(index)
-        self._refresh_preview_meta()
+        preview = (
+            self.crop_preview
+            if self.single_tab_radio.isChecked()
+            else self.sheet_preview
+        )
+        self.preview_stack.setCurrentWidget(preview)
 
     def _on_preview_page_changed(self, index: int) -> None:
         widget = self.preview_stack.widget(index)
@@ -3494,7 +3496,7 @@ class MainWindow(QMainWindow):
         )
 
     def _refresh_preview_meta(self) -> None:
-        if self.preview_stack.currentIndex() == 1:
+        if self.preview_stack.currentWidget() is self.crop_preview:
             target = self._current_target_size()
             if target is None:
                 self.preview_meta_label.setText("单张成品预览")
