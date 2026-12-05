@@ -9,6 +9,6 @@ def mm_to_px(mm: float, dpi: int = DPI) -> int:
     return round(mm / MM_PER_INCH * dpi)
 
 
-def px_to_mm(px: float) -> float:
-    """Convert pixels to millimetres at the project-wide output resolution."""
-    return px / DPI * MM_PER_INCH
+def px_to_mm(px: float, dpi: int = DPI) -> float:
+    """Convert pixels to millimetres at the given resolution."""
+    return px / dpi * MM_PER_INCH

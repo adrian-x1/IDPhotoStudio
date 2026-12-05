@@ -2364,12 +2364,12 @@ class MainWindow(QMainWindow):
         elif outcome is PrintOutcome.CANCELLED:
             self.status_label.setText("已取消打印")
         elif outcome is PrintOutcome.PAPER_MISMATCH:
-            self.status_label.setText("纸张太小，未打印")
+            self.status_label.setText("纸型不符，未打印")
             QMessageBox.warning(
                 self,
-                "纸张太小，未打印",
-                "所选纸张放不下 6 寸相纸（4R，102 × 152 mm）。"
-                "请在打印设置里选择 4R／4×6 英寸或更大的纸张后重试，照片始终按原尺寸打印。",
+                "纸型不符，未打印",
+                "无法确认当前打印任务使用 6 寸相纸。"
+                "请在所选打印机的「首选项」中将纸张大小设为 4R／4×6 英寸后重试。",
             )
         elif outcome is PrintOutcome.FAILED:
             self.status_label.setText("打印失败")

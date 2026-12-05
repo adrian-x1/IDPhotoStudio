@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QMarginsF, QSize, QSizeF
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QMarginsF, QRectF, QSize, QSizeF
 from PySide6.QtGui import QColorSpace, QPageLayout, QPageSize, QPainter
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
@@ -109,6 +109,10 @@ class PrintingTests(unittest.TestCase):
             patch("ui.printing.QPrinter") as printer_class,
             patch("ui.printing.QPrintDialog") as native_dialog,
         ):
+            printer_class.return_value.pageLayout.return_value = QPageLayout(
+                QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait, QMarginsF()
+            )
+            printer_class.return_value.pageRect.return_value = QRectF(0, 0, 210, 297)
             native_dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
             outcome = print_sheet(
                 Image.new("RGB", (1795, 1205)), layout, preferred_printer=preferred
@@ -156,20 +160,18 @@ class PrintingTests(unittest.TestCase):
         printer.setPageSize.assert_not_called()
         printer.setPageOrientation.assert_called_once()
 
-    def test_reapplies_4r_when_the_user_switches_printers_in_the_dialog(self) -> None:
+    def test_rejects_a4_after_switching_printers_without_overwriting_dialog_settings(self) -> None:
         a4 = QPageSize(QPageSize.PageSizeId.A4)
         four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
-        office = self.fake_printer("Office", [a4], default=True)
-        photo = self.fake_printer("Photo Printer", [a4, four_by_six])
-        names = ["Office"]
+        photo = self.fake_printer("Photo Printer", [four_by_six], default=True)
+        names = ["Photo Printer"]
 
         def switch_printer() -> QDialog.DialogCode:
-            names[0] = "Photo Printer"
+            names[0] = "Office"
             return QDialog.DialogCode.Accepted
 
         with (
-            patch.object(QPrinterInfo, "availablePrinters", return_value=[office]),
-            patch.object(QPrinterInfo, "printerInfo", return_value=photo) as lookup,
+            patch.object(QPrinterInfo, "availablePrinters", return_value=[photo]),
             patch("ui.printing.QPrinter") as printer_class,
             patch("ui.printing.QPrintDialog") as native_dialog,
             patch("ui.printing.QPainter") as painter_class,
@@ -190,10 +192,10 @@ class PrintingTests(unittest.TestCase):
                 remember_printer=remembered.append,
             )
 
-        self.assertIs(outcome, PrintOutcome.PRINTED)
-        lookup.assert_called_once_with("Photo Printer")
-        self.assertEqual(printer.setPageSize.call_args.args, (four_by_six,))
-        self.assertEqual(remembered, ["Photo Printer"])
+        self.assertIs(outcome, PrintOutcome.PAPER_MISMATCH)
+        printer.setPageSize.assert_called_once_with(four_by_six)
+        painter_class.assert_not_called()
+        self.assertEqual(remembered, [])
 
     def test_reports_no_printer_without_opening_a_dialog(self) -> None:
         sheet = Image.new("RGB", (1205, 1795), "white")
@@ -372,28 +374,72 @@ class PrintingTests(unittest.TestCase):
                     self.assertIs(outcome, PrintOutcome.PRINTED)
                     self.assert_pdf_page(path, *page_points)
 
-    def test_prints_on_larger_paper_at_actual_size_without_scaling(self) -> None:
+    def test_rejects_a4_after_the_dialog_without_writing_pdf(self) -> None:
         layout = solve_layout(25, 35)
         with TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "a4.pdf"
             outcome = self.print_to_pdf(
                 path, layout, page_size=QPageSize(QPageSize.PageSizeId.A4)
             )
-            self.assertIs(outcome, PrintOutcome.PRINTED)
-            self.assert_pdf_page(path, 595, 842)
-            buffer = QBuffer()
-            buffer.setData(QByteArray(path.read_bytes()))
-            self.assertTrue(buffer.open(QIODevice.OpenModeFlag.ReadOnly))
-            document = QPdfDocument(self.app)
-            try:
-                document.load(buffer)
-                page = document.render(0, QSize(210, 297))
-                # 102 x 152 mm centred on A4 leaves about 54 mm white each side.
-                self.assertLess(page.pixelColor(30, 148).blue(), 50)  # unpainted
-                self.assertGreater(page.pixelColor(60, 148).blue(), 200)
-            finally:
-                document.close()
-                document.deleteLater()
+            self.assertIs(outcome, PrintOutcome.PAPER_MISMATCH)
+            self.assertFalse(path.exists())
+
+    def test_windows_compares_confirmed_qt_paper_with_device_dimensions(self) -> None:
+        cases = (
+            ((101.6, 152.4), PrintOutcome.PRINTED),
+            ((210, 297), PrintOutcome.PAPER_MISMATCH),
+            ((152.4, 101.6), PrintOutcome.PAPER_MISMATCH),
+            ((0, 0), PrintOutcome.PAPER_MISMATCH),
+        )
+        layout = solve_layout(25, 35)
+        a4 = QPageSize(QPageSize.PageSizeId.A4)
+        four_by_six = QPageSize(QSizeF(4, 6), QPageSize.Unit.Inch, "Driver Photo")
+        office = self.fake_printer("Photo Printer", [four_by_six], default=True)
+        for device_mm, expected in cases:
+            with (
+                self.subTest(device_mm=device_mm),
+                patch("ui.printing.sys.platform", "win32"),
+                patch.object(QPrinterInfo, "availablePrinters", return_value=[office]),
+                patch("ui.printing.QPrinter") as printer_class,
+                patch("ui.printing.QPrintDialog") as native_dialog,
+                patch("ui.printing.QPainter") as painter_class,
+                patch("ui.printing._write_windows_print_log") as write_log,
+            ):
+                printer = printer_class.return_value
+                printer_class.OutputFormat = QPrinter.OutputFormat
+                printer_class.PrinterState = QPrinter.PrinterState
+                printer.printerName.return_value = "Photo Printer"
+                printer.outputFormat.return_value = QPrinter.OutputFormat.NativeFormat
+                printer.resolution.return_value = 600
+                printer.physicalDpiX.return_value = 600
+                printer.physicalDpiY.return_value = 600
+                printer.width.return_value = mm_to_px(device_mm[0], 600)
+                printer.height.return_value = mm_to_px(device_mm[1], 600)
+                printer.pageRect.return_value = QRectF(0, 0, 101.6, 152.4)
+                printer.pageLayout.side_effect = [
+                    QPageLayout(a4, QPageLayout.Orientation.Portrait, QMarginsF()),
+                    QPageLayout(four_by_six, QPageLayout.Orientation.Portrait, QMarginsF()),
+                ]
+                printer.printerState.return_value = QPrinter.PrinterState.Idle
+                native_dialog.return_value.exec.return_value = QDialog.DialogCode.Accepted
+                painter_class.RenderHint = QPainter.RenderHint
+                remembered = []
+                self.assertIs(
+                    print_sheet(Image.new("RGB", (1205, 1795)), layout, remember_printer=remembered.append),
+                    expected,
+                )
+                write_log.assert_called_once()
+                report = write_log.call_args.args[0]
+                self.assertIn("A4", report)
+                self.assertIn("Driver Photo", report)
+                self.assertIn("pageRect", report)
+                self.assertIn("Windows device", report)
+                if expected == PrintOutcome.PRINTED:
+                    painter_class.return_value.begin.assert_called_once_with(printer)
+                    self.assertEqual(remembered, ["Photo Printer"])
+                else:
+                    painter_class.assert_not_called()
+                    self.assertEqual(remembered, [])
 
     def test_rejects_paper_smaller_than_4r_without_writing_pdf(self) -> None:
         layout = solve_layout(25, 35)

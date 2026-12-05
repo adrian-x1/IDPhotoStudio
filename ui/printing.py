@@ -1,33 +1,33 @@
 """Qt printing for completed 4R sheet images.
 
-Flow (same on Windows and macOS):
+Flow:
 
 1. Preselect a printer: the last one used, else a printer with a 4R / 4×6
    paper, else the system default.
 2. Preset that printer's own 4R paper, the layout orientation and full page.
-3. Open the native system print dialog once; the user can change anything.
-4. If the user switched printers, re-apply 4R on the new one, since drivers
-   reset the paper on a switch.
-5. Print at 100 % on any paper the sheet fits on, rotating it when only the
-   other orientation fits; refuse smaller paper rather than scale.
+3. Open the native system print dialog once.
+4. Verify the confirmed 4R page, including Windows device dimensions, before
+   printing it at actual size in the confirmed orientation.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from enum import Enum, auto
+from pathlib import Path
 import sys
 
 from PIL import Image
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QMarginsF, QPoint, QPointF, QRect, QSizeF
+from PySide6.QtCore import QMarginsF, QPoint, QPointF, QRect, QSizeF, QStandardPaths
 from PySide6.QtGui import QColorSpace, QImage, QPageLayout, QPageSize, QPainter
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import QDialog, QWidget
 
 from core.export import OUTPUT_DPI
 from core.layout import PAPER_4R_MM, LayoutResult
-from core.units import mm_to_px
+from core.units import mm_to_px, px_to_mm
 
 
 DOTS_PER_METRE_300_DPI = round(OUTPUT_DPI / 0.0254)
@@ -39,7 +39,7 @@ class PrintOutcome(Enum):
     PRINTED = auto()  # Submitted to the print system.
     CANCELLED = auto()
     NO_PRINTER = auto()
-    PAPER_MISMATCH = auto()  # Selected paper is smaller than the sheet.
+    PAPER_MISMATCH = auto()
     FAILED = auto()
 
 
@@ -137,7 +137,7 @@ def _apply_4r(
     device: QPrinterInfo,
     orientation: QPageLayout.Orientation,
 ) -> None:
-    """Best effort: the user can still pick any paper in the system dialog."""
+    """Preset the driver's 4R form when available."""
     page = _4r_page_for(device)
     if page is not None:
         printer.setPageSize(page)
@@ -146,14 +146,38 @@ def _apply_4r(
     printer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
 
 
-def _needs_rotation(paper: QSizeF, width_mm: float, height_mm: float) -> bool | None:
-    """False if the sheet fits as is, True if only turned, None if it does not fit."""
-    slack = PAPER_SIZE_TOLERANCE_MM
-    if paper.width() + slack >= width_mm and paper.height() + slack >= height_mm:
-        return False
-    if paper.width() + slack >= height_mm and paper.height() + slack >= width_mm:
-        return True
-    return None
+def _windows_full_page_mm(printer: QPrinter, dpi: int) -> QSizeF:
+    # With FullPage on, Qt's Windows paint-device metrics use the active HDC's
+    # PHYSICALWIDTH/PHYSICALHEIGHT, expressed at the logical resolution.
+    # pageRect() and widthMM()/heightMM() still come from the Qt page layout.
+    if min(dpi, printer.physicalDpiX(), printer.physicalDpiY()) <= 0:
+        return QSizeF(0, 0)
+    return QSizeF(px_to_mm(printer.width(), dpi), px_to_mm(printer.height(), dpi))
+
+
+def _qt_page_description(printer: QPrinter, layout: QPageLayout) -> str:
+    page = layout.pageSize()
+    full = layout.fullRect(QPageLayout.Unit.Millimeter)
+    rect = printer.pageRect(QPrinter.Unit.Millimeter)
+    return (
+        f"printer={printer.printerName()!r}, page={page.name()!r}, paper_id={page.windowsId()}, "
+        f"orientation={layout.orientation().name}, full={full.width():.2f} x {full.height():.2f} mm, "
+        f"pageRect={rect.getRect()} mm (x, y, width, height)"
+    )
+
+
+def _write_windows_print_log(report: str) -> None:
+    """Keep the last confirmed attempt available in the Windows GUI build."""
+    local_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
+    if not local_data:
+        return
+    log_file = Path(local_data) / "IDPhotoStudio" / "printing.log"
+    try:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        log_file.write_text(f"{datetime.now().astimezone().isoformat(timespec='seconds')}\n{report}\n", encoding="utf-8")
+    except OSError:
+        # Diagnostics must never prevent validation or printing.
+        pass
 
 
 def print_sheet(
@@ -177,29 +201,38 @@ def print_sheet(
     device = _pick_printer(devices, preferred_printer)
     printer = QPrinter(device, QPrinter.PrinterMode.HighResolution)
     _apply_4r(printer, device, orientation)
-    preset_printer = printer.printerName()
+    on_windows = sys.platform == "win32"
+    preset = _qt_page_description(printer, printer.pageLayout()) if on_windows else ""
 
     dialog = QPrintDialog(printer, parent)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return PrintOutcome.CANCELLED
 
-    if printer.printerName() != preset_printer and not _is_4r(
-        printer.pageLayout().fullRect(QPageLayout.Unit.Millimeter).size()
-    ):
-        _apply_4r(printer, QPrinterInfo.printerInfo(printer.printerName()), orientation)
-
     printer.setFullPage(True)
     page_layout = printer.pageLayout()
-    rotate = _needs_rotation(
-        page_layout.fullRect(QPageLayout.Unit.Millimeter).size(),
-        layout.paper_width_mm,
-        layout.paper_height_mm,
-    )
-    if rotate is None:
+    paper_mm = page_layout.fullRect(QPageLayout.Unit.Millimeter).size()
+    dpi = printer.resolution()
+    matches = _is_4r(paper_mm)
+    if on_windows and printer.outputFormat() == QPrinter.OutputFormat.NativeFormat:
+        device_mm = _windows_full_page_mm(printer, dpi)
+        matches = matches and _is_4r(device_mm) and max(
+            abs(device_mm.width() - paper_mm.width()),
+            abs(device_mm.height() - paper_mm.height()),
+        ) <= PAPER_SIZE_TOLERANCE_MM
+        _write_windows_print_log(
+            f"Preset Qt: {preset}\n"
+            f"Confirmed Qt: {_qt_page_description(printer, page_layout)}\n"
+            f"Windows device: {device_mm.width():.2f} x {device_mm.height():.2f} mm; "
+            f"logical DPI={dpi}; physical DPI={printer.physicalDpiX()} x {printer.physicalDpiY()}\n"
+            f"4R validation: {'passed' if matches else 'blocked'}"
+        )
+    if not matches:
         return PrintOutcome.PAPER_MISMATCH
 
+    rotate = (paper_mm.width() > paper_mm.height()) != (
+        layout.paper_width_mm > layout.paper_height_mm
+    )
     qimage = _prepare_print_image(sheet_image)
-    dpi = printer.resolution()
     # Draw at the nominal physical size, centred, never scaled to the paper.
     target = QRect(
         0,
