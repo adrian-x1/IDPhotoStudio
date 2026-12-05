@@ -23,3 +23,14 @@ for the existing compositing pipeline. [Upstream code](https://github.com/Zeyi-L
 
 The full upstream license text accompanies this notice in
 [`licenses/HivisionIDPhotos-LICENSE.txt`](licenses/HivisionIDPhotos-LICENSE.txt).
+
+## MediaPipe Face Landmarker model
+
+- **Asset** `assets/models/face_landmarker.task`, distributed unmodified from Google MediaPipe as the float16 version 1 model bundle. [Official model documentation](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker#models) · [Google-hosted model file](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)
+- **SHA-256** `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`
+- **License** Apache-2.0. The Apache-2.0 text accompanies this notice in the license file linked above. [MediaPipe model card](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
+
+## Inno Setup Simplified Chinese translation
+
+- **Asset** `installer/languages/ChineseSimplified.isl`, used by the Windows installer. [Upstream translation by Zhenghan Yang (Kira)](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation)
+- **License** MIT. The installed copy of the license is at `_internal/licenses/ChineseSimplified.LICENSE.txt`. [License in this repository](installer/languages/ChineseSimplified.LICENSE.txt)
