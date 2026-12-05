@@ -17,6 +17,13 @@ def load_build_inputs() -> dict:
 
 
 class BuildSpecTests(unittest.TestCase):
+    def test_matting_model_and_its_license_are_bundled(self) -> None:
+        datas = load_build_inputs()["datas"]
+
+        self.assertIn(("assets/models/hivision_modnet.onnx", "assets/models"), datas)
+        self.assertIn(("THIRD_PARTY_NOTICES.md", "."), datas)
+        self.assertIn(("licenses/HivisionIDPhotos-LICENSE.txt", "licenses"), datas)
+
     def test_face_models_are_bundled_for_landmarker_and_windows_fallback(self) -> None:
         datas = load_build_inputs()["datas"]
         bundled_sources = {Path(source).name for source, _ in datas}

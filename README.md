@@ -105,10 +105,14 @@ python idphoto_cli.py 照片.jpg 一寸 白 --output-dir out
 
 ## 技术栈
 
-- **抠图** — ISNet（isnet-general-use），onnxruntime CPU 直接推理
+- **抠图** — Hivision MODNet，ONNX Runtime CPU 离线推理
 - **人脸定位** — MediaPipe FaceLandmarker
 - **界面** — PySide6
 
+## 开源致谢
+
+感谢 Zeyi Lin、SwanLab Team 和 HivisionIDPhotos 的贡献者。证件照换底使用他们发布的 `hivision_modnet` 权重，并适配了上游推理流程。发行包已内置模型。 [HivisionIDPhotos](https://github.com/Zeyi-Lin/HivisionIDPhotos) · [模型来源](https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/tag/pretrained-model)
+
 ## 许可
 
-[MIT](LICENSE)
+本项目采用 [MIT](LICENSE)。HivisionIDPhotos 模型及改编代码的 Apache-2.0 授权详见 [第三方授权声明](THIRD_PARTY_NOTICES.md)。

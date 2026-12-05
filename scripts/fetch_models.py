@@ -1,10 +1,7 @@
-"""Download the bundled inference models that are too large for git.
+"""Prepare the local inference models used to run and build the app.
 
-`isnet-general-use.onnx` is ~170 MB, which exceeds GitHub's 100 MB per-file
-limit, so it is git-ignored and fetched here instead.  The other two models are
-committed and only verified.  Every file is checked against a pinned SHA-256 so
-a truncated download or an upstream asset swap fails the build loudly rather
-than producing a broken installer.
+Fetch the matting weights from the upstream release and verify the two
+committed face models. Every file is checked against a pinned SHA-256.
 """
 
 from __future__ import annotations
@@ -20,9 +17,9 @@ MODEL_DIR = Path(__file__).resolve().parents[1] / "assets" / "models"
 
 # name -> (sha256, download url or None when the file is committed to git)
 MODELS: dict[str, tuple[str, str | None]] = {
-    "isnet-general-use.onnx": (
-        "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
-        "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
+    "hivision_modnet.onnx": (
+        "7e0cb9a2a841b426dd0daf1a788ec398dab059bc039041d62b15636c0783bc56",
+        "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/hivision_modnet.onnx",
     ),
     "face_landmarker.task": (
         "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",

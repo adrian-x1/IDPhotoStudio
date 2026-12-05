@@ -14,7 +14,7 @@ python3.13 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# 下载 170 MB 的抠图模型（太大不能进 git，会校验 SHA-256）
+# 下载约 25 MiB 的 Hivision MODNet 权重并校验 SHA-256
 python scripts/fetch_models.py
 
 python main.py
@@ -58,6 +58,8 @@ APP_VERSION=1.0.0 python -m PyInstaller --clean --noconfirm build.spec
 ```
 
 `APP_VERSION` 会写进 macOS 的 `CFBundleShortVersionString`；不给就是 `0.0.0`。
+
+构建前用 `python scripts/fetch_models.py` 准备权重。发行包内置权重，可离线换底。第三方声明与许可原文位于 macOS app 的 `Contents/Resources`、Windows 安装目录的 `_internal`。
 
 macOS 再打 DMG：
 

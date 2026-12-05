@@ -16,9 +16,11 @@ if not exist "main.py" goto :missing_payload
 if not exist "build.spec" goto :missing_payload
 if not exist "requirements.txt" goto :missing_payload
 if not exist "requirements-build.txt" goto :missing_payload
+if not exist "THIRD_PARTY_NOTICES.md" goto :missing_payload
+if not exist "licenses\HivisionIDPhotos-LICENSE.txt" goto :missing_payload
 if not exist "windows-wheels\" goto :missing_payload
 if not exist "windows-wheels\*.whl" goto :missing_payload
-for %%F in (isnet-general-use.onnx face_landmarker.task blaze_face_short_range.tflite) do (
+for %%F in (hivision_modnet.onnx face_landmarker.task blaze_face_short_range.tflite) do (
     if not exist "assets\models\%%F" goto :missing_payload
 )
 

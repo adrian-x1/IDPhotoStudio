@@ -26,11 +26,11 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Cache the 170 MB matting model
+      - name: Cache the Hivision MODNet weights
         uses: actions/cache@v4
         with:
-          path: assets/models/isnet-general-use.onnx
-          key: isnet-general-use-60920e99
+          path: assets/models/hivision_modnet.onnx
+          key: hivision-modnet-7e0cb9a2
 
       - run: python scripts/fetch_models.py
 
@@ -70,11 +70,11 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           architecture: x64
 
-      - name: Cache the 170 MB matting model
+      - name: Cache the Hivision MODNet weights
         uses: actions/cache@v4
         with:
-          path: assets/models/isnet-general-use.onnx
-          key: isnet-general-use-60920e99
+          path: assets/models/hivision_modnet.onnx
+          key: hivision-modnet-7e0cb9a2
 
       - run: python scripts/fetch_models.py
 

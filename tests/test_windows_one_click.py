@@ -18,11 +18,13 @@ class WindowsOneClickTests(unittest.TestCase):
         self.assertIn("struct.calcsize('P') * 8 == 64", self.script)
         self.assertIn('if not exist "windows-wheels\\"', self.normalized)
         for model_name in (
-            "isnet-general-use.onnx",
+            "hivision_modnet.onnx",
             "face_landmarker.task",
             "blaze_face_short_range.tflite",
         ):
             self.assertIn(model_name, self.normalized)
+        self.assertIn('if not exist "third_party_notices.md"', self.normalized)
+        self.assertIn('if not exist "licenses\\hivisionidphotos-license.txt"', self.normalized)
 
     def test_installs_and_validates_entirely_offline(self) -> None:
         self.assertIn('python -m venv ".venv"', self.normalized)

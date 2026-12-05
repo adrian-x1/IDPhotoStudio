@@ -4,9 +4,10 @@ from functools import lru_cache
 from pathlib import Path
 import sys
 
+import cv2
 import numpy as np
 import onnxruntime as ort
-from PIL import Image, ImageFilter
+from PIL import Image
 
 
 def _resolve_model_dir() -> Path:
@@ -23,18 +24,11 @@ BACKGROUND_COLORS = {
     "蓝": (67, 142, 219),
     "红": (255, 0, 0),
 }
-ALPHA_FEATHER_RADIUS = 1.5
-
-# The isnet-general-use network expects a fixed 1024x1024 input normalised to
-# a mean of 0.5 and a standard deviation of 1.0.  These values reproduce the
-# preprocessing rembg applied, which the pinned model was trained against.
-_MODEL_INPUT_SIZE = (1024, 1024)
-_NORMALIZE_MEAN = 0.5
-_NORMALIZE_STD = 1.0
+_MODEL_INPUT_SIZE = (512, 512)
 
 
 def _model_path() -> Path:
-    return _resolve_model_dir() / "isnet-general-use.onnx"
+    return _resolve_model_dir() / "hivision_modnet.onnx"
 
 
 @lru_cache(maxsize=1)
@@ -51,53 +45,28 @@ def _get_session() -> ort.InferenceSession:
 
 def _predict_alpha(image: Image.Image) -> Image.Image:
     """Infer a soft foreground mask sized to match ``image``."""
-    resized = image.resize(_MODEL_INPUT_SIZE, Image.Resampling.LANCZOS)
-    samples = np.array(resized)
-    samples = samples / max(np.max(samples), 1e-6)
-
-    normalized = np.zeros(
-        (samples.shape[0], samples.shape[1], 3), dtype=samples.dtype
-    )
-    for channel in range(3):
-        normalized[:, :, channel] = (
-            samples[:, :, channel] - _NORMALIZE_MEAN
-        ) / _NORMALIZE_STD
-    batch = np.expand_dims(normalized.transpose((2, 0, 1)), 0).astype(np.float32)
-
+    # Adapted from HivisionIDPhotos' human_matting.py (Zeyi Lin and the
+    # SwanLab Team, Apache-2.0). Accept Pillow RGB and use our cached CPU
+    # session and alpha-only output. See THIRD_PARTY_NOTICES.md.
+    bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+    resized = cv2.resize(bgr, _MODEL_INPUT_SIZE, interpolation=cv2.INTER_AREA)
+    normalized = resized.astype(np.float32) / 127.5 - 1.0
+    batch = np.ascontiguousarray(normalized.transpose(2, 0, 1)[None])
     session = _get_session()
-    prediction = session.run(None, {session.get_inputs()[0].name: batch})[0]
-    prediction = prediction[:, 0, :, :]
-
-    # Rescale the raw logits into the full 0-1 range before quantising to 8 bit.
-    # A uniform prediction has no range to stretch, so guard the division to
-    # avoid the NaN mask that would otherwise reach the caller.
-    lowest = prediction.min()
-    span = prediction.max() - lowest
-    prediction = (prediction - lowest) / span if span > 0 else np.zeros_like(prediction)
-
-    mask = Image.fromarray(
-        (np.squeeze(prediction) * 255).astype("uint8"), mode="L"
-    )
-    return mask.resize(image.size, Image.Resampling.LANCZOS)
-
-
-def feather_alpha(foreground: Image.Image) -> Image.Image:
-    """Apply a light 1.5px Gaussian blur to an RGBA image's alpha only."""
-    rgba = foreground.convert("RGBA")
-    alpha = rgba.getchannel("A").filter(
-        ImageFilter.GaussianBlur(radius=ALPHA_FEATHER_RADIUS)
-    )
-    rgba.putalpha(alpha)
-    return rgba
+    input_name = session.get_inputs()[0].name
+    output_name = session.get_outputs()[0].name
+    prediction = session.run([output_name], {input_name: batch})[0][0, 0]
+    alpha = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)
+    return Image.fromarray(cv2.resize(alpha, image.size, interpolation=cv2.INTER_AREA))
 
 
 def extract_foreground(image: Image.Image) -> Image.Image:
-    """Run offline ONNX inference and return a lightly feathered RGBA image."""
+    """Run offline ONNX inference and attach its soft alpha to the source RGB."""
     source = image if image.mode == "RGB" else image.convert("RGB")
     mask = _predict_alpha(source)
     foreground = source.convert("RGBA")
     foreground.putalpha(mask)
-    return feather_alpha(foreground)
+    return foreground
 
 
 def composite_background(foreground: Image.Image, background: str) -> Image.Image:
