@@ -38,7 +38,6 @@ datas = (
     + [
         ("assets/models/hivision_modnet.onnx", "assets/models"),
         ("assets/models/face_landmarker.task", "assets/models"),
-        ("assets/models/blaze_face_short_range.tflite", "assets/models"),
         ("THIRD_PARTY_NOTICES.md", "."),
         ("licenses/HivisionIDPhotos-LICENSE.txt", "licenses"),
         ("specs.json", "."),

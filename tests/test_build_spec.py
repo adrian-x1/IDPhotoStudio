@@ -24,12 +24,12 @@ class BuildSpecTests(unittest.TestCase):
         self.assertIn(("THIRD_PARTY_NOTICES.md", "."), datas)
         self.assertIn(("licenses/HivisionIDPhotos-LICENSE.txt", "licenses"), datas)
 
-    def test_face_models_are_bundled_for_landmarker_and_windows_fallback(self) -> None:
+    def test_face_landmarker_is_bundled_without_the_retired_fallback(self) -> None:
         datas = load_build_inputs()["datas"]
         bundled_sources = {Path(source).name for source, _ in datas}
 
-        self.assertIn("face_landmarker.task", bundled_sources)
-        self.assertIn("blaze_face_short_range.tflite", bundled_sources)
+        self.assertIn(("assets/models/face_landmarker.task", "assets/models"), datas)
+        self.assertNotIn("blaze_face_short_range.tflite", bundled_sources)
 
     def test_retired_rembg_dependency_chain_stays_out_of_the_bundle(self) -> None:
         inputs = load_build_inputs()

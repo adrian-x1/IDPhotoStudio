@@ -1,7 +1,7 @@
 """Prepare the local inference models used to run and build the app.
 
-Fetch the matting weights from the upstream release and verify the two
-committed face models. Every file is checked against a pinned SHA-256.
+Fetch the Hivision MODNet weights from the upstream release and verify the
+committed Face Landmarker model. Both files are checked against a pinned SHA-256.
 """
 
 from __future__ import annotations
@@ -23,10 +23,6 @@ MODELS: dict[str, tuple[str, str | None]] = {
     ),
     "face_landmarker.task": (
         "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
-        None,
-    ),
-    "blaze_face_short_range.tflite": (
-        "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f",
         None,
     ),
 }
