@@ -1961,6 +1961,21 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(self.window.portrait_crop_radio.isEnabled())
         self.assertTrue(self.window.landscape_crop_radio.isEnabled())
 
+    def test_import_detection_error_uses_the_default_spec_without_another_click(self) -> None:
+        self.window.spec_combo.setCurrentText("二寸")
+        for error in (ImportError("detector DLL unavailable"), RuntimeError("model unavailable")):
+            with (
+                self.subTest(error=error),
+                patch("ui.main_window.detect_face", side_effect=error),
+            ):
+                self.assertFalse(self.window.load_image(self.image_path))
+                self.assertEqual(self.window.spec_combo.currentText(), "二寸")
+                self.assertIsNotNone(self.window.crop_view.crop_box)
+                self.assertIsNotNone(self.window.finished_photo)
+                self.assertIsNotNone(self.window.sheet_image)
+                self.assertIn("已生成居中裁剪", self.window.status_label.text())
+                self.assertIn(str(error), self.window.status_label.text())
+
     def test_photo_rotation_detection_failure_uses_recoverable_error_state(
         self,
     ) -> None:

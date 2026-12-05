@@ -2405,7 +2405,7 @@ class MainWindow(QMainWindow):
         self.app_shell.update()
 
     def load_image(self, path: str | Path) -> bool:
-        """Load one image and update the three panes; return whether crop succeeded."""
+        """Load an image and return whether face-based cropping succeeded."""
         try:
             return self._load_image(path)
         finally:
@@ -2435,7 +2435,7 @@ class MainWindow(QMainWindow):
         self.face_count = 0
         self._set_rotation_controls_enabled(True)
         self.crop_view.set_image(source)
-        return self._detect_current_face_and_refresh()
+        return self._detect_current_face_and_refresh(crop_on_detection_error=True)
 
     def _reset_to_empty_state(self, status_text: str) -> None:
         self._original_source_image = None
@@ -2511,7 +2511,9 @@ class MainWindow(QMainWindow):
             face_detected or self._photo_differs_from_ai_initial()
         )
 
-    def _detect_current_face_and_refresh(self) -> bool:
+    def _detect_current_face_and_refresh(
+        self, *, crop_on_detection_error: bool = False
+    ) -> bool:
         assert self._original_source_image is not None
         self.source_image = _rotate_image_clockwise(
             self._original_source_image,
@@ -2523,11 +2525,16 @@ class MainWindow(QMainWindow):
             self.status_label.repaint()
         try:
             detection = detect_face(np.asarray(self.source_image))
-        except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
             self.face = None
             self._face_detection = None
             self.face_count = 0
             self._input_warnings = []
+            if crop_on_detection_error and self._current_target_size() is not None:
+                self._refresh_crop()
+                self._crop_mode_note = f"人脸检测失败，已生成居中裁剪，可手动调整（{error}）"
+                self._set_status("已导入照片")
+                return False
             self._refresh_reset_availability(face_detected=False)
             self._clear_processed_previews()
             self._set_matting_progress(False)
