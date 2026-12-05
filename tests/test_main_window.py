@@ -1820,8 +1820,8 @@ class MainWindowTests(unittest.TestCase):
                     for item in compose.call_args_list
                 )
             )
-            QTest.qWait(300)
-            self.app.processEvents()
+            self.wait_until(lambda: compose.call_count >= 4)
+            self.assertFalse(self.window._layout_refine_timer.isActive())
 
         self.assertEqual(compose.call_count, 4)
         self.assertEqual(

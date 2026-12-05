@@ -1,4 +1,5 @@
 import os
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -11,9 +12,7 @@ import numpy as np
 
 from ui.liquid_glass import (
     LANDING_SQUASH,
-    LIFT_DURATION_MS,
     LIGHT_ANGLE_DEG,
-    SLIDE_DURATION_MS,
     TRAVEL_STRETCH,
     LiquidGlassSegmentedControl,
     _rim_intensity,
@@ -51,8 +50,15 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
         self.control.deleteLater()
         self.app.processEvents()
 
+    def wait_until(self, condition) -> None:
+        deadline = time.monotonic() + 5
+        while not condition():
+            if time.monotonic() >= deadline:
+                self.fail("Timed out waiting for the glass animation state")
+            QTest.qWait(10)
+
     def settle(self) -> None:
-        QTest.qWait(SLIDE_DURATION_MS + 120)
+        self.wait_until(lambda: not self.control._physics_timer.isActive())
 
     def test_thumb_rests_under_the_checked_segment(self) -> None:
         self.assertEqual(self.control.thumb_position, 0.0)
@@ -61,7 +67,7 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
 
     def test_checking_a_segment_slides_the_thumb_there(self) -> None:
         self.buttons[2].click()
-        QTest.qWait(SLIDE_DURATION_MS // 3)
+        self.wait_until(lambda: self.control.thumb_position > 0.0)
         self.assertGreater(self.control.thumb_position, 0.0)
         self.assertLess(self.control.thumb_position, 2.0)
 
@@ -73,17 +79,17 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
         self.assertEqual(self.control.glassiness, 0.0)
 
         self.buttons[2].click()
-        QTest.qWait(SLIDE_DURATION_MS // 2)
+        self.wait_until(lambda: self.control.thumb_position > 0.0)
         self.assertGreater(self.control.glassiness, 0.5)
         self.settle()
         self.assertEqual(self.control.glassiness, 0.0)
 
         center = self.buttons[2].rect().center()
         QTest.mousePress(self.buttons[2], Qt.MouseButton.LeftButton, pos=center)
-        QTest.qWait(LIFT_DURATION_MS + 80)
+        self.wait_until(lambda: self.control.glassiness == 1.0)
         self.assertAlmostEqual(self.control.glassiness, 1.0)
         QTest.mouseRelease(self.buttons[2], Qt.MouseButton.LeftButton, pos=center)
-        QTest.qWait(LIFT_DURATION_MS + 80)
+        self.settle()
         self.assertAlmostEqual(self.control.glassiness, 0.0)
 
     def test_rim_light_peaks_on_edges_facing_toward_and_away_from_light(
@@ -108,7 +114,7 @@ class LiquidGlassSegmentedControlTests(unittest.TestCase):
     def test_held_glass_redraws_the_labels_through_the_lens(self) -> None:
         center = self.buttons[0].rect().center()
         QTest.mousePress(self.buttons[0], Qt.MouseButton.LeftButton, pos=center)
-        QTest.qWait(LIFT_DURATION_MS + 80)
+        self.wait_until(lambda: self.control.glassiness == 1.0)
 
         lens = self.control._lens
         image = lens._lensed_content(self.control.thumb_rect(), 1.0)
