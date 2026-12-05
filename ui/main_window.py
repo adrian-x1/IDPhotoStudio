@@ -15,6 +15,7 @@ from PySide6.QtCore import (
     QMimeData,
     QPointF,
     QRectF,
+    QSettings,
     QSize,
     QThreadPool,
     QTimer,
@@ -136,6 +137,7 @@ ORIGINAL_BACKGROUND = "保持原底"
 APP_NAME = "ID Photo Studio"
 CUSTOM_SPEC_LABEL = "自定义尺寸"
 CUSTOM_PIXEL_SPEC_LABEL = "自定义像素"
+SPEC_PREFERENCE_KEY = "photo/lastSpec"
 CUSTOM_SIZE_LIMITS = {
     "mm": (CUSTOM_SIZE_MIN_MM, CUSTOM_SIZE_MAX_MM),
     "px": (CUSTOM_SIZE_MIN_PX, CUSTOM_SIZE_MAX_PX),
@@ -1248,11 +1250,14 @@ class MainWindow(QMainWindow):
         if isinstance(focused, QDoubleSpinBox):
             focused.clearFocus()
 
-    def __init__(self, *, hide_on_close: bool | None = None) -> None:
+    def __init__(
+        self, *, hide_on_close: bool | None = None, settings: QSettings | None = None
+    ) -> None:
         super().__init__()
         if hide_on_close is None:
             hide_on_close = sys.platform == "darwin"
         self.hide_on_close = hide_on_close
+        self._settings = settings
         self.specs = _load_specs()
         assert CUSTOM_SPEC_LABEL not in self.specs
         assert CUSTOM_PIXEL_SPEC_LABEL not in self.specs
@@ -1330,6 +1335,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1020, 660)
         self.resize(1200, 760)
         self._build_ui()
+        self._restore_spec_preference()
         self._connect_signals()
         self._refresh_spec_meta()
         self._refresh_preview_meta()
@@ -2574,6 +2580,7 @@ class MainWindow(QMainWindow):
             return
         self._sync_custom_size_rows()
         self._refresh_crop_orientation_controls()
+        self._save_spec_preference()
         self._refresh_spec_meta()
         self._refresh_warning_banner()
         if self.source_image is not None:
@@ -2592,6 +2599,61 @@ class MainWindow(QMainWindow):
         spec = self.spec_combo.currentText()
         self.custom_size_row.setVisible(spec == CUSTOM_SPEC_LABEL)
         self.custom_pixel_row.setVisible(spec == CUSTOM_PIXEL_SPEC_LABEL)
+
+    def _restore_spec_preference(self) -> None:
+        if self._settings is None:
+            return
+        try:
+            stored = json.loads(self._settings.value(SPEC_PREFERENCE_KEY, "", type=str))
+        except (TypeError, ValueError):
+            return
+        if not isinstance(stored, list) or not stored or not isinstance(stored[0], str):
+            return
+        spec, *dimensions = stored
+        if spec in self.specs:
+            self.spec_combo.setCurrentText(spec)
+        elif spec in (CUSTOM_SPEC_LABEL, CUSTOM_PIXEL_SPEC_LABEL) and len(dimensions) == 2:
+            unit = "mm" if spec == CUSTOM_SPEC_LABEL else "px"
+            minimum, maximum = CUSTOM_SIZE_LIMITS[unit]
+            try:
+                width, height = map(float, dimensions)
+            except (TypeError, ValueError, OverflowError):
+                return
+            if not (minimum <= width <= maximum and minimum <= height <= maximum):
+                return
+            if unit == "mm":
+                self._custom_width_mm, self._custom_height_mm = width, height
+                self.custom_width_spin.setValue(width)
+                self.custom_height_spin.setValue(height)
+            else:
+                if not width.is_integer() or not height.is_integer():
+                    return
+                self._custom_width_px, self._custom_height_px = int(width), int(height)
+                self.custom_pixel_width_spin.setValue(width)
+                self.custom_pixel_height_spin.setValue(height)
+            self.spec_combo.setCurrentText(spec)
+        self._sync_custom_size_rows()
+        self._refresh_crop_orientation_controls()
+
+    def _save_spec_preference(self) -> None:
+        if self._settings is None:
+            return
+        spec = self.spec_combo.currentText()
+        dimensions = ()
+        if spec == CUSTOM_SPEC_LABEL:
+            dimensions = (self._custom_width_mm, self._custom_height_mm)
+            if self._custom_size_error:
+                return
+        elif spec == CUSTOM_PIXEL_SPEC_LABEL:
+            dimensions = (self._custom_width_px, self._custom_height_px)
+            if self._custom_pixel_size_error:
+                return
+        if None in dimensions:
+            return
+        value = json.dumps([spec, *dimensions], ensure_ascii=False)
+        if self._settings.value(SPEC_PREFERENCE_KEY) != value:
+            self._settings.setValue(SPEC_PREFERENCE_KEY, value)
+            self._settings.sync()
 
     def _on_custom_width_committed(self) -> None:
         self._commit_custom_dimension(
@@ -2663,6 +2725,7 @@ class MainWindow(QMainWindow):
             return
 
         setattr(self, value_attribute, committed_value)
+        self._save_spec_preference()
         self._refresh_spec_meta()
         if self._is_custom_spec() and self.source_image is not None:
             if self._face_detection is not None:
@@ -3055,7 +3118,8 @@ class MainWindow(QMainWindow):
         so the cached matting; anything that moves the crop rebuilds it with
         the recorded box rather than the automatic one.
         """
-        recrop = not state.same_geometry(self._recorded_state)
+        previous = self._recorded_state
+        recrop = not state.same_geometry(previous)
         self._recorded_state = state
         self._restoring_history = True
         try:
@@ -3110,6 +3174,12 @@ class MainWindow(QMainWindow):
         finally:
             self._restoring_history = False
 
+        if (state.spec, state.custom_mm, state.custom_px) != (
+            previous.spec,
+            previous.custom_mm,
+            previous.custom_px,
+        ):
+            self._save_spec_preference()
         self._update_background_warning()
         self._refresh_spec_meta()
         if state.source is None:

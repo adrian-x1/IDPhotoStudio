@@ -48,7 +48,7 @@ def _configure_matplotlib_cache() -> None:
 _configure_model_environment()
 _configure_matplotlib_cache()
 
-from PySide6.QtCore import QLibraryInfo, QTimer, QTranslator  # noqa: E402
+from PySide6.QtCore import QLibraryInfo, QSettings, QTimer, QTranslator  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from ui import detector_warmup  # noqa: E402
@@ -97,7 +97,7 @@ def main() -> int:
         app.setQuitOnLastWindowClosed(False)
     # Held on the app so the catalogue outlives this function.
     app._chinese_translator = install_chinese_translations(app)
-    window = MainWindow()
+    window = MainWindow(settings=QSettings("adrian-x1", "IDPhotoStudio"))
     window.show()
     QTimer.singleShot(0, detector_warmup.start)
     return app.exec()

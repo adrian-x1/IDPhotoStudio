@@ -20,7 +20,7 @@ FONT_SENSITIVE = unittest.skipIf(
 )
 
 from PIL import Image
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt, QUrl
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSettings, QSize, Qt, QUrl
 from PySide6.QtGui import (
     QAccessible,
     QDragEnterEvent,
@@ -1975,6 +1975,36 @@ class MainWindowTests(unittest.TestCase):
                 self.assertIsNotNone(self.window.sheet_image)
                 self.assertIn("已生成居中裁剪", self.window.status_label.text())
                 self.assertIn(str(error), self.window.status_label.text())
+
+    def test_last_spec_is_restored_before_the_first_photo_is_cropped(self) -> None:
+        path = str(Path(self.temp_dir.name) / "preferences.ini")
+        first = MainWindow(settings=QSettings(path, QSettings.Format.IniFormat))
+        self.addCleanup(first.close)
+        first.spec_combo.setCurrentText("二寸")
+        first.close()
+
+        reopened = MainWindow(settings=QSettings(path, QSettings.Format.IniFormat))
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.spec_combo.currentText(), "二寸")
+        with patch("ui.main_window.detect_face", return_value=self.detection):
+            self.assertTrue(reopened.load_image(self.image_path))
+        self.assertEqual(reopened.sheet_layout, solve_layout(35, 49))
+
+    def test_custom_spec_remembers_its_dimensions_when_reopened(self) -> None:
+        path = str(Path(self.temp_dir.name) / "preferences.ini")
+        first = MainWindow(settings=QSettings(path, QSettings.Format.IniFormat))
+        self.addCleanup(first.close)
+        first.spec_combo.setCurrentText("二寸")
+        first.spec_combo.setCurrentText(CUSTOM_PIXEL_SPEC_LABEL)
+        self.commit_custom_size(first.custom_pixel_width_spin, 350)
+        self.commit_custom_size(first.custom_pixel_height_spin, 490)
+        first.close()
+
+        reopened = MainWindow(settings=QSettings(path, QSettings.Format.IniFormat))
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.spec_combo.currentText(), CUSTOM_PIXEL_SPEC_LABEL)
+        self.assertEqual(reopened.custom_pixel_width_spin.value(), 350)
+        self.assertEqual(reopened.custom_pixel_height_spin.value(), 490)
 
     def test_photo_rotation_detection_failure_uses_recoverable_error_state(
         self,
