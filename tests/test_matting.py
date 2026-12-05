@@ -76,15 +76,25 @@ class MattingTests(unittest.TestCase):
             foreground = matting.extract_foreground(source)
 
         self.assertEqual(foreground.mode, "RGBA")
-        # Kept pixels retain the source colour and stay nearly opaque, while the
-        # background side is cut to transparent black, matching the mask.
+        # Kept pixels retain the source colour and stay nearly opaque.
         self.assertEqual(foreground.getpixel((8, 4))[:3], (20, 40, 60))
         self.assertGreater(foreground.getpixel((8, 4))[3], 200)
-        self.assertEqual(foreground.getpixel((0, 4)), (0, 0, 0, 0))
+        self.assertEqual(foreground.getpixel((0, 4))[3], 0)
         # Feathering turns the hard mask edge into a partially opaque seam.
         self.assertGreater(foreground.getpixel((4, 4))[3], 0)
         self.assertLess(foreground.getpixel((4, 4))[3], 255)
         predict_alpha.assert_called_once_with(source)
+
+    def test_semitransparent_foreground_is_blended_only_once(self) -> None:
+        source = Image.new("RGB", (9, 9), (200, 150, 100))
+        mask = Image.new("L", source.size, 128)
+
+        with patch("core.matting._predict_alpha", return_value=mask):
+            foreground = matting.extract_foreground(source)
+
+        self.assertEqual(foreground.getpixel((4, 4)), (200, 150, 100, 128))
+        result = matting.composite_background(foreground, "白")
+        self.assertEqual(result.getpixel((4, 4)), (227, 202, 177))
 
     def test_predict_alpha_feeds_the_model_a_normalized_square_batch(self) -> None:
         source = Image.new("RGB", (7, 11), (255, 128, 0))

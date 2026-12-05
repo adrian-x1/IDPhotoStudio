@@ -95,7 +95,8 @@ def extract_foreground(image: Image.Image) -> Image.Image:
     """Run offline ONNX inference and return a lightly feathered RGBA image."""
     source = image if image.mode == "RGB" else image.convert("RGB")
     mask = _predict_alpha(source)
-    foreground = Image.composite(source, Image.new("RGBA", source.size, 0), mask)
+    foreground = source.convert("RGBA")
+    foreground.putalpha(mask)
     return feather_alpha(foreground)
 
 
