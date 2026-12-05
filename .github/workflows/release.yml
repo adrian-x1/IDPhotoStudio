@@ -16,9 +16,9 @@ env:
 
 jobs:
   macos:
-    # macos-14 and newer are Apple Silicon. mediapipe 1.0.0 ships no macOS
+    # macos-15 is Apple Silicon. mediapipe 1.0.0 ships no macOS
     # x86_64 wheel, so an Intel build is not possible without downgrading it.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

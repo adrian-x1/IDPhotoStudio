@@ -26,14 +26,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-14 and newer are Apple Silicon, matching what release.yml
-        # builds. mediapipe 1.0.0 ships no macOS x86_64 wheel.
-        os: [macos-14, windows-latest]
+        # Match the Apple Silicon runner in release.yml.
+        os: [macos-15, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
       # No explicit architecture: each runner's default is the one we ship for
-      # (x64 on Windows, arm64 on macos-14). Pinning x64 would break macOS.
+      # (x64 on Windows, arm64 on macos-15). Pinning x64 would break macOS.
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
